@@ -25,6 +25,11 @@
 
 - **앱 v1.6 (versionCode 7): 외부 사이트 영상 재생 중 바 자동 숨김** (`android/.../MainActivity.java`): 앱에서 소리가 나는 동안(`AudioManager.isMusicActive`, iframe 플레이어 포함) 리모컨 입력이 3초 없으면 위쪽 주소창·툴바·진행 막대와 커서 점을 숨긴다. 키를 누르면 커서만 다시 보이고, 맨 위로 올라가면 툴바가 나온다. 재생이 멈추거나 다른 페이지로 가면 원래대로. 집TV 시청 화면은 기존 방식(#watch) 그대로. 사이트 플레이어 자체의 조작 막대는 그 사이트가 정한다(대부분 입력이 없으면 스스로 숨음). **이 환경엔 Android SDK가 없어 빌드 못 함 → Windows PC에서 `powershell -File android\release.ps1 -Notes "..."` 로 빌드·릴리스 필요.** 소리 없는(음소거) 영상은 감지 안 됨.
 
+- **앱 v1.6 추가: 자동 전체화면 + 전체화면 중 플레이어 막대 숨김**
+  - 자동 전체화면 (`assets/autofs.js`): 외부 사이트에서 소리가 1~2초 이상 나면 페이지에서 가장 큰 영상(재생 중인 video 우선, 아니면 플레이어 iframe)을 화면 전체로 키우고 커서 모드로 바꾼다. 뒤로 = 원래 화면(같은 페이지에서는 다시 자동으로 하지 않음). 앱 메뉴 '영상 자동 전체화면: 켬/끔' (기본 켬, TV에서만).
+  - 플레이어 막대 숨김 (`assets/hidebars.js`): 전체화면(사이트 전체화면·자동 전체화면)에서 재생 중 3초 입력이 없으면 사이트 플레이어의 조작 막대(Plyr·video.js·JW·ArtPlayer·DPlayer·YouTube·xgplayer 등 + 이름에 controls/controlbar/progress-bar 가 들어간 요소)를 투명하게 한다. 키를 누르면 바로 다시 보임. `androidx.webkit` 의 `addDocumentStartJavaScript` 로 모든 프레임에 넣고, 맨 위 프레임에서 postMessage 로 iframe 안까지 전달. (사용자 TV 사진: 전체화면에서도 사이트 재생 막대가 계속 보이던 문제)
+  - 빌드 설정: `android.useAndroidX=true`, `androidx.webkit:webkit:1.12.1` 추가. Playwright로 iframe 막대 숨김·되돌림, iframe 전체화면 확대·복원 확인. 실제 TV·APK 빌드는 미확인.
+
 ## 판단·보류한 것
 - 공중파·IPTV 30초 미리보기 제한 우회(로그인 우회 등)는 하지 않는다(유료·인증 보호조치 무력화).
 - `mytv.dothome.co.kr` 의 KBS 재송출 링크, 중국 커뮤니티의 한국 IPTV 재송출 주소는 기본 목록에 넣지 않는다. KBS는 기존 공식 라이브 사용.

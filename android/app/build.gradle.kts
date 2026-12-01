@@ -52,3 +52,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // 모든 프레임(다른 사이트 플레이어 iframe 포함)에 페이지 시작 스크립트를 넣기 위해 사용
+    implementation("androidx.webkit:webkit:1.12.1")
+}

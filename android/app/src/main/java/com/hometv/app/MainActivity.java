@@ -43,6 +43,9 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -59,6 +62,7 @@ public class MainActivity extends Activity {
     private static final String KEY_HOME = "server_url";
     private static final String KEY_BOOKMARKS = "bookmarks";
     private static final String KEY_DESKTOP = "desktop_mode";
+    private static final String KEY_AUTOFS = "auto_fullscreen";
     /** 집TV 운영 주소(Vercel). 집 밖·PC가 꺼져 있어도 접속된다. */
     private static final String DEFAULT_HOME = "https://hometv-kappa.vercel.app/";
     /** 예전 기본값(집 PC 서버). 이 값으로 저장된 기기는 운영 주소로 옮긴다. */
@@ -316,6 +320,10 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                pseudoFs = false;
+                barsHidden = false;
+                playingTicks = 0;
+                fsDoneUrl = "";
                 if (chromeAutoHidden) showChrome();
                 updateWatchMode(url);
                 if (!address.hasFocus()) address.setText(url);
@@ -345,6 +353,16 @@ public class MainActivity extends Activity {
             navScript = out.toString("UTF-8");
         } catch (Exception e) {
             navScript = "";
+        }
+        fsScript = readAsset("autofs.js");
+        barsScript = readAsset("hidebars.js");
+        // 전체화면 중 플레이어 조작 막대 숨김 스크립트를 모든 프레임에 넣는다(지원하는 WebView 만, 아니면 맨 위 프레임만).
+        if (!barsScript.isEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try {
+                WebViewCompat.addDocumentStartJavaScript(web, barsScript, java.util.Collections.singleton("*"));
+                barsInAllFrames = true;
+            } catch (Exception ignored) {
+            }
         }
         // 페이지 스크립트가 앱에 알려 주는 통로. 위험한 기능은 넣지 않는다(입력 상태·가장자리·커서 전환만).
         web.addJavascriptInterface(new NavBridge(), "HomeTVNative");
@@ -596,6 +614,7 @@ public class MainActivity extends Activity {
         String[] items = {
                 "주소창으로 이동",
                 "리모컨 방식: " + (nav == NAV_FOCUS ? "자동 이동" : nav == NAV_CURSOR ? "커서" : "끔") + " → 바꾸기",
+                "영상 자동 전체화면: " + (prefs.getBoolean(KEY_AUTOFS, true) ? "켬" : "끔") + " → 바꾸기",
                 desktop ? "모바일 버전으로 보기" : "PC 버전으로 보기",
                 "집TV 홈 주소 변경",
                 "업데이트 확인 (현재 " + BuildConfig.VERSION_NAME + ")",
@@ -612,11 +631,17 @@ public class MainActivity extends Activity {
                                 : "리모컨 방식을 껐어요.", Toast.LENGTH_LONG).show();
                     }
                     else if (which == 2) {
+                        boolean next = !prefs.getBoolean(KEY_AUTOFS, true);
+                        prefs.edit().putBoolean(KEY_AUTOFS, next).apply();
+                        if (!next && pseudoFs) exitPseudoFs();
+                        Toast.makeText(this, next ? "외부 사이트 영상이 재생되면 자동으로 전체화면이 돼요." : "영상 자동 전체화면을 껐어요.", Toast.LENGTH_SHORT).show();
+                    }
+                    else if (which == 3) {
                         prefs.edit().putBoolean(KEY_DESKTOP, !desktop).apply();
                         applyUserAgent();
                         web.reload();
-                    } else if (which == 3) showHomeDialog(false);
-                    else if (which == 4) updater.check(true);
+                    } else if (which == 4) showHomeDialog(false);
+                    else if (which == 5) updater.check(true);
                     else finish();
                 })
                 .setNegativeButton("닫기", null)
@@ -742,6 +767,7 @@ public class MainActivity extends Activity {
         // 영상 재생 중 숨겨 둔 상태에서 키를 누르면 커서만 다시 보인다(위쪽 툴바는 맨 위로 올라갈 때 나타남).
         lastKeyAt = SystemClock.uptimeMillis();
         if (chromeAutoHidden) cursor.setAlpha(1f);
+        if (barsHidden && e.getAction() == KeyEvent.ACTION_DOWN) setBars(false);
         // 뒤로 길게 누르기 = 메뉴(주소창·리모컨 방식·업데이트). 메뉴 버튼 없는 리모컨용.
         if (k == KeyEvent.KEYCODE_BACK) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 1 && customView == null) {
@@ -815,6 +841,8 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (customView != null) {
             exitFullscreen();
+        } else if (pseudoFs) {
+            exitPseudoFs();
         } else if (address.hasFocus() || (toolbar.hasFocus() && !web.hasFocus())) {
             hideKeyboard();
             web.requestFocus();
@@ -882,16 +910,91 @@ public class MainActivity extends Activity {
 
     private void checkMedia() {
         String url = String.valueOf(web.getUrl());
-        if (customView != null || isHome(url)) {
+        if (isHome(url)) {
             if (chromeAutoHidden) showChrome();
+            if (barsHidden) setBars(false);
             return;
         }
         AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         boolean playing = am != null && am.isMusicActive();
+        // 전체화면(사이트 전체화면 또는 자동 전체화면)에서 3초간 입력이 없으면 사이트 플레이어의 조작 막대를 숨긴다.
+        boolean fullscreen = customView != null || pseudoFs;
+        boolean quiet = SystemClock.uptimeMillis() - lastKeyAt > CHROME_IDLE_MS;
+        if (playing && quiet && fullscreen && !barsHidden) setBars(true);
+        else if ((!playing || !fullscreen) && barsHidden) setBars(false);
+        if (customView != null) {
+            if (chromeAutoHidden) showChrome();
+            return;
+        }
+        playingTicks = playing ? playingTicks + 1 : 0;
+        // 1~2초 이상 계속 재생되면 자동 전체화면(같은 페이지에서 뒤로로 빠져나온 뒤에는 다시 하지 않는다).
+        if (playingTicks >= 2 && !pseudoFs && tv && prefs.getBoolean(KEY_AUTOFS, true) && !fsScript.isEmpty()
+                && !url.equals(fsDoneUrl) && SystemClock.uptimeMillis() > fsRetryAt && !address.hasFocus()) {
+            enterPseudoFs(url);
+        }
         boolean idle = SystemClock.uptimeMillis() - lastKeyAt > CHROME_IDLE_MS;
         if (playing && idle && !chromeAutoHidden && !toolbar.hasFocus() && !address.hasFocus()) hideChrome();
-        else if (!playing && chromeAutoHidden) showChrome();
+        else if (!playing && chromeAutoHidden && !pseudoFs) showChrome();
         else if (playing && idle && chromeAutoHidden && cursor.getAlpha() > 0f) cursor.setAlpha(0f);
+    }
+
+    // ---------- 전체화면 중 사이트 플레이어 조작 막대 숨김 ----------
+    private String barsScript = "";
+    private boolean barsInAllFrames;
+    private boolean barsHidden;
+
+    private void setBars(boolean hide) {
+        barsHidden = hide;
+        String call = "window.__homeTvBars&&window.__homeTvBars(" + hide + ")";
+        // 모든 프레임 주입이 안 되는 WebView 에서는 맨 위 프레임에라도 넣는다.
+        web.evaluateJavascript(barsInAllFrames ? call : barsScript + ";" + call, null);
+    }
+
+    // ---------- 자동 전체화면(외부 사이트) ----------
+    private String fsScript = "";
+    private boolean pseudoFs;
+    private int playingTicks;
+    private String fsDoneUrl = "";
+    private long fsRetryAt;
+    private int navBeforeFs = NAV_FOCUS;
+
+    private String readAsset(String name) {
+        try (java.io.InputStream in = getAssets().open(name)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 페이지에서 가장 큰 영상(또는 플레이어 iframe)을 화면 전체로 키우고, 커서 모드로 바꾼다(커서는 키를 누르면 보임). */
+    private void enterPseudoFs(String url) {
+        fsRetryAt = SystemClock.uptimeMillis() + 5000;
+        web.evaluateJavascript(fsScript + ";window.__homeTvFs.on()", result -> {
+            String r = result == null ? "" : result.replace("\"", "");
+            if (!r.equals("on") || !url.equals(String.valueOf(web.getUrl()))) return;
+            pseudoFs = true;
+            fsDoneUrl = url;
+            navBeforeFs = nav == NAV_OFF ? NAV_FOCUS : nav;
+            hideChrome();
+            web.post(() -> {
+                cx = holder.getWidth() / 2f;
+                cy = holder.getHeight() / 2f;
+                setNav(NAV_CURSOR);
+                cursor.setAlpha(0f);
+            });
+            Toast.makeText(this, "전체화면으로 봐요. 뒤로 버튼을 누르면 원래 화면으로 돌아가요.", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void exitPseudoFs() {
+        pseudoFs = false;
+        web.evaluateJavascript("window.__homeTvFs&&window.__homeTvFs.off()", null);
+        setNav(navBeforeFs);
+        showChrome();
     }
 
     private void hideChrome() {
