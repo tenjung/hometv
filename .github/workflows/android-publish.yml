@@ -1,0 +1,49 @@
+# 이미 서명된 APK(release-apk 브랜치의 HomeTV.apk)를 GitHub 릴리스로 올린다.
+# 서명 키를 GitHub 에 두지 않을 때 쓰는 경로: 다른 곳에서 서명한 APK를 브랜치에 올리고 이 작업을 실행한다.
+name: Android publish signed APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 릴리스 태그 (예 app-v1.6)
+        required: true
+      notes:
+        description: 릴리스 설명
+        required: false
+        default: 집TV 앱 업데이트
+      branch:
+        description: 서명된 HomeTV.apk 가 있는 브랜치
+        required: false
+        default: release-apk
+      cleanup_draft:
+        description: 지울 서명 전 초안 릴리스 태그(선택, 예 build-123)
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - name: 릴리스
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          NOTES: ${{ inputs.notes }}
+          DRAFT: ${{ inputs.cleanup_draft }}
+        run: |
+          case "$TAG" in app-v[0-9]*) ;; *) echo "::error::태그는 app-v<버전> 형식이어야 합니다."; exit 1;; esac
+          test -f HomeTV.apk || { echo "::error::HomeTV.apk 가 없습니다."; exit 1; }
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::$TAG 릴리스가 이미 있습니다."; exit 1
+          fi
+          sha256sum HomeTV.apk
+          gh release create "$TAG" HomeTV.apk -R "$GITHUB_REPOSITORY" --target main --title "집TV 앱 ${TAG#app-v}" --notes "$NOTES"
+          if [ -n "$DRAFT" ]; then gh release delete "$DRAFT" -R "$GITHUB_REPOSITORY" --yes || true; fi
