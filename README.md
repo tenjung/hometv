@@ -56,7 +56,24 @@ KBS 공식 온에어의 공개 API(`cfpwwwapi.kbs.co.kr`, CORS 허용)에서 재
 - **앱 v1.5** (`android/`, versionCode 6): 집TV 시청 화면(`#watch`, `#watch-panel`)에서는 위쪽 주소창·툴바·진행 막대를 숨겨 영상이 화면 전체에 나오고, 목록으로 돌아오면 다시 보인다(`doUpdateVisitedHistory`). v1.4 앱도 새 웹에서 재생은 되지만 툴바가 위에 남는다.
 - **TV 화면 맞춤**: Google TV WebView는 1920×1080을 CSS 960×540으로 그린다. TV 모드(`html.tv-mode`)에서 그 크기일 때 1280×720 기준 레이아웃을 75%로 줄여 홈 배너 아래 카드 줄이 여러 개 보이게 하고, 위쪽 메뉴는 불투명 배경으로 고정, 메뉴로 올라가면 맨 위로 스크롤한다.
 - 2026-11-27 Mac의 Google TV 에뮬레이터(Android 14, `HomeTV_GoogleTV`)에서 v1.5로 확인: 리모컨으로 채널 선택 → 전체화면 재생, ↓ 채널 띠, 뒤로(패널 → 목록), KBS·SBS·삼성 TV 플러스 재생.
-- 릴리스 서명 키는 Windows PC에만 있으므로 v1.5 릴리스는 그 PC에서 `powershell -File android\release.ps1 -Notes "..."` 로 만든다.
+- 릴리스 방법은 아래 'Google TV 앱 v1.6 · v1.7 · 릴리스' 참고.
+
+## Google TV 앱 v1.6 · v1.7 · 릴리스
+
+- **v1.6** (versionCode 7): 외부 사이트 영상 재생 중 위쪽 바·커서 자동 숨김, 자동 전체화면(앱 메뉴에서 켬/끔), 전체화면 중 사이트 재생 막대 자동 숨김(첫 누름은 보이기만), 광고 차단(광고 서버·광고 페이지 이동·광고 새 창·광고 칸).
+- **v1.7** (versionCode 8): 광고 차단 강화 — 국내 목록 List-KR(일주일마다 내려받음) 해석, 다른 사이트 배너 그림·도박 문구 링크·화면을 덮는 고정 광고를 모양으로 찾아 숨김, 다른 사이트 새 창은 한 번 막고 10초 안에 다시 누르면 열림. 앱 메뉴(뒤로 길게) '광고 차단' 줄에 목록 수·막은 횟수 표시.
+- 앱은 `https://api.github.com/repos/tenjung/hometv/releases` 의 `app-v<버전>` 릴리스(첨부 `HomeTV.apk`)로 업데이트를 찾는다. **저장소를 비공개로 바꾸면 자동 업데이트가 멈추므로**, 바꾸기 전에 업데이트 주소를 집TV 사이트 등으로 옮긴 버전을 먼저 배포해야 한다.
+
+### 앱 릴리스 순서
+
+1. `android/app/build.gradle.kts` 의 `versionCode`·`versionName` 을 올리고 `main` 에 올린다.
+2. GitHub Actions **Android release** (`.github/workflows/android-release.yml`) 를 실행한다.
+   - 저장소 비밀값 `HOMETV_KEYSTORE_B64`(서명 키 base64)가 있으면 빌드·서명·릴리스까지 한 번에 끝난다.
+   - 없으면 서명 전 APK를 초안 릴리스 `build-<실행번호>` 에 올린다. 서명 키로 APK v2 서명을 한 뒤 **`release-apk` 브랜치**의 `HomeTV.apk` 를 바꾸고, **Android publish signed APK** (`android-publish.yml`, 입력: 태그 `app-v<버전>`, 지울 초안 태그)를 실행하면 릴리스가 올라간다.
+3. Windows PC에서는 예전처럼 `powershell -File android\release.ps1 -Notes "..."` 로도 된다.
+
+- **서명 키**: `hometv-signing.keystore` (PKCS12, 비밀번호·별칭 기본값 android / androiddebugkey). Windows PC `C:\Users\VICTUS\.hometv-android\` 와 구글 드라이브 `AI스터디/홈tv` 에 있다. 인증서 SHA-256 `CC:CA:9E:ED…59:D5` — 다른 키로 서명하면 기존 앱 위에 설치되지 않는다. **공개 저장소이므로 키를 커밋하거나 워크플로 입력값으로 넘기지 않는다.**
+- **`release-apk` 브랜치**: 서명된 APK만 두는 브랜치(웹 코드 없음). Vercel이 이 브랜치를 웹으로 빌드하다 `npm ci` 로 실패하던 문제 때문에 이 브랜치의 `vercel.json` 에서 Vercel 배포를 꺼 두었다(`git.deploymentEnabled: false`). 이 브랜치의 Vercel 실패 알림은 운영 사이트와 무관하다.
 
 ## IPTV (M3U · Xtream · 삼성 TV 플러스 · XMLTV 편성표)
 
