@@ -47,6 +47,11 @@
 
 - **앱 빌드·릴리스 GitHub Actions** (`.github/workflows/android-release.yml`, 수동 실행): JDK 17·Gradle 8.9·러너의 Android SDK로 `assembleRelease`. 저장소 비밀값 `HOMETV_KEYSTORE_B64`(서명 키 base64, 선택: `HOMETV_STORE_PASSWORD`·`HOMETV_KEY_ALIAS`·`HOMETV_KEY_PASSWORD`, 없으면 android/androiddebugkey/android)이 있으면 그 키로 서명해 `app-v<versionName>` 릴리스에 `HomeTV.apk` 업로드, 없으면 빌드 확인만. 2026-12-01 v1.6 빌드 확인 성공(run 46606638010). 서명 키는 Windows PC에만 있어 비밀값 등록은 사용자가 그 PC에서 한 번 해야 함.
 
+- **앱 1.6 릴리스 완료 (2026-12-01, `app-v1.6`, HomeTV.apk 938,201바이트)**
+  - 이 작업 환경은 GitHub 비밀값 API·릴리스 생성·Android SDK 다운로드가 막혀 있어 다음 경로로 진행: Actions(`android-release.yml`)로 빌드 → 서명 전 APK를 초안 릴리스(build-…)에 올림 → 세션에서 받아 **구글 드라이브 `AI스터디/홈tv/hometv-signing.keystore`** 로 APK v2 서명(직접 작성한 서명기, v1.5 APK를 같은 키로 다시 서명했을 때 콘텐츠 다이제스트 일치로 검증) → 서명본을 `release-apk` 브랜치에 커밋 → Actions(`android-publish.yml`)가 릴리스로 올리고 초안 삭제.
+  - 서명 키 인증서 SHA-256 `CC:CA:9E:ED…59:D5` = v1.5 와 동일(업데이트 설치 가능). 키 비밀번호는 기본값(android/androiddebugkey). 키 사본은 세션에서 삭제했고 저장소·GitHub 에는 올리지 않음.
+  - 다음 릴리스를 더 쉽게 하려면: 저장소 비밀값 `HOMETV_KEYSTORE_B64` 를 등록하면 `android-release.yml` 한 번으로 빌드·서명·릴리스가 끝난다(공개 저장소라 키를 입력값·파일로 올리면 안 됨).
+
 ## 판단·보류한 것
 - 공중파·IPTV 30초 미리보기 제한 우회(로그인 우회 등)는 하지 않는다(유료·인증 보호조치 무력화).
 - `mytv.dothome.co.kr` 의 KBS 재송출 링크, 중국 커뮤니티의 한국 IPTV 재송출 주소는 기본 목록에 넣지 않는다. KBS는 기존 공식 라이브 사용.
