@@ -303,6 +303,7 @@ public class MainActivity extends Activity {
                 String scheme = target.getScheme();
                 if ("http".equals(scheme) || "https".equals(scheme)) {
                     // 광고 스크립트가 화면을 광고 페이지로 넘기는 것을 막는다(집TV 화면은 제외).
+                    // 화면 이동은 광고 도메인 목록으로만 판단한다(주소 패턴 규칙은 이미지·스크립트용이라 페이지 이동에 쓰면 오차단될 수 있다).
                     if (adBlocking() && !isHome(target.toString()) && adblock.blocked(target.getHost())) {
                         adBlockedToast();
                         return true;
@@ -329,7 +330,8 @@ public class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 // 광고 서버로 가는 이미지·스크립트·iframe 요청을 빈 응답으로 막는다(WebView 요청 스레드).
                 if (request.isForMainFrame() || !adBlocking() || pageIsHome) return null;
-                if (!adblock.blocked(request.getUrl().getHost())) return null;
+                Uri u = request.getUrl();
+                if (!adblock.blockedRequest(u.toString(), u.getHost(), pageHost)) return null;
                 blockedCount++;
                 return new WebResourceResponse("text/plain", "utf-8", 204, "No Content",
                         java.util.Collections.emptyMap(), new java.io.ByteArrayInputStream(new byte[0]));
@@ -339,6 +341,7 @@ public class MainActivity extends Activity {
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
                 // 집TV 웹이 #watch(시청 화면)로 바뀌면 툴바를 숨겨 전체화면으로 본다.
                 updateWatchMode(url);
+                pageHost = Uri.parse(String.valueOf(url)).getHost();
             }
 
             @Override
@@ -346,6 +349,7 @@ public class MainActivity extends Activity {
                 pseudoFs = false;
                 barsHidden = false;
                 pageIsHome = isHome(url);
+                pageHost = Uri.parse(String.valueOf(url)).getHost();
                 mediaFrames.clear();
                 playingTicks = 0;
                 fsDoneUrl = "";
@@ -418,7 +422,7 @@ public class MainActivity extends Activity {
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                         // 클릭할 때 뜨는 광고 새 창(팝언더)은 열지 않는다.
-                        if (adBlocking() && adblock.blocked(r.getUrl().getHost())) adBlockedToast();
+                        if (!popupAllowed(r.getUrl())) adBlockedToast();
                         else web.loadUrl(r.getUrl().toString());
                         v.destroy();
                         return true;
@@ -756,6 +760,13 @@ public class MainActivity extends Activity {
             return adBlocking(); // 집TV 화면에는 가릴 광고 자리가 없어 그대로 둬도 된다
         }
 
+        /** 이 프레임 주소(호스트)에 넣을 광고 칸 숨김 CSS(국내 필터 목록의 사이트별·전체 규칙). */
+        @android.webkit.JavascriptInterface
+        public String adCss(String host) {
+            if (!adBlocking() || host == null || host.length() > 253) return "";
+            return adblock.cssFor(host);
+        }
+
         /** 프레임 도우미(hidebars.js): 그 프레임에서 소리 나는 영상이 재생 중인지. 다른 앱 소리와 구분하려고 쓴다. */
         @android.webkit.JavascriptInterface
         public void media(String frame, boolean on) {
@@ -1046,6 +1057,29 @@ public class MainActivity extends Activity {
 
     private boolean adBlocking() {
         return prefs.getBoolean(KEY_ADBLOCK, true);
+    }
+
+    private volatile String pageHost = "";
+    private String lastPopup = "";
+    private long lastPopupAt;
+
+    /**
+     * 누른 뒤 뜨는 새 창을 열지: 광고 목록에 있으면 막고, 지금 사이트와 다른 사이트로 가는 창은 한 번 막는다
+     * (불법·광고 사이트는 아무 데나 누르면 광고 창을 띄운다). 같은 창을 10초 안에 다시 누르면 연다.
+     */
+    private boolean popupAllowed(Uri target) {
+        if (!adBlocking() || pageIsHome) return true;
+        String host = target.getHost();
+        if (adblock.blockedRequest(target.toString(), host, pageHost)) return false;
+        if (FilterList.site(host).equals(FilterList.site(pageHost))) return true;
+        long now = SystemClock.uptimeMillis();
+        String key = FilterList.site(host);
+        if (key.equals(lastPopup) && now - lastPopupAt < 10000) return true;
+        lastPopup = key;
+        lastPopupAt = now;
+        Toast.makeText(this, "다른 사이트 새 창(광고일 수 있어요)을 막았어요. 열려면 10초 안에 한 번 더 누르세요.", Toast.LENGTH_LONG).show();
+        adToastAt = now; // 아래 일반 안내와 겹치지 않게
+        return false;
     }
 
     private void adBlockedToast() {

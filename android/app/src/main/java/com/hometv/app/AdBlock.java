@@ -22,18 +22,35 @@ import java.util.Set;
  */
 final class AdBlock {
     private static final String LIST_URL = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
+    /** 국내 사이트용 광고 차단 필터(List-KR, GPL-3.0). 앱에 넣지 않고 내려받아 쓴다. */
+    private static final String FILTER_URL = "https://cdn.jsdelivr.net/npm/@list-kr/filterslists@latest/dist/filterslist-uBlockOrigin.txt";
     private static final long MAX_AGE_MS = 7L * 24 * 3600 * 1000;
     private static final int MAX_BYTES = 8 * 1024 * 1024;
 
     private final Context ctx;
     private volatile Set<String> hosts = Collections.emptySet();
+    private volatile FilterList filters = FilterList.parse(Collections.emptyList());
 
     AdBlock(Context context) {
         ctx = context.getApplicationContext();
     }
 
     int size() {
-        return hosts.size();
+        FilterList f = filters;
+        return hosts.size() + f.hosts.size() + f.block.size();
+    }
+
+    /** 이 페이지(호스트)에 넣을 광고 칸 숨김 CSS. */
+    String cssFor(String pageHost) {
+        return filters.cssFor(pageHost);
+    }
+
+    /** 요청을 막을지: 필터 예외 → 도메인 목록 → 필터 규칙 순. page = 지금 보고 있는 페이지 호스트. */
+    boolean blockedRequest(String url, String host, String page) {
+        FilterList f = filters;
+        if (f.allowed(url, host, page)) return false;
+        if (blocked(host)) return true;
+        return f.blocks(url, host, page);
     }
 
     /** 앱 시작 때 한 번: 기본 목록 + 저장된 큰 목록을 읽고, 오래됐으면 새로 받는다(백그라운드). */
@@ -52,8 +69,13 @@ final class AdBlock {
                 }
             }
             hosts = set;
+            File fcache = new File(ctx.getFilesDir(), "filters-cache.txt");
+            if (fcache.exists()) loadFilters(fcache);
+            if (!fcache.exists() || System.currentTimeMillis() - fcache.lastModified() > MAX_AGE_MS) {
+                if (download(FILTER_URL, fcache)) loadFilters(fcache);
+            }
             if (!cache.exists() || System.currentTimeMillis() - cache.lastModified() > MAX_AGE_MS) {
-                if (download(cache)) {
+                if (download(LIST_URL, cache)) {
                     Set<String> fresh = new HashSet<>(set);
                     try (InputStream in = new java.io.FileInputStream(cache)) {
                         read(in, fresh);
@@ -63,6 +85,22 @@ final class AdBlock {
                 }
             }
         }, "adblock-list").start();
+    }
+
+    private void loadFilters(File f) {
+        try {
+            java.util.List<String> lines = new java.util.ArrayList<>();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(new java.io.FileInputStream(f), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) lines.add(line);
+            }
+            FilterList parsed = FilterList.parse(lines);
+            Set<String> merged = new HashSet<>(hosts);
+            merged.addAll(parsed.hosts);
+            filters = parsed;
+            hosts = merged;
+        } catch (Exception ignored) {
+        }
     }
 
     boolean blocked(String host) {
@@ -96,11 +134,11 @@ final class AdBlock {
         }
     }
 
-    private static boolean download(File dest) {
+    private static boolean download(String from, File dest) {
         File tmp = new File(dest.getPath() + ".part");
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(LIST_URL).openConnection();
+            c = (HttpURLConnection) new URL(from).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(30000);
             c.setRequestProperty("User-Agent", "HomeTV-Android");
@@ -115,7 +153,7 @@ final class AdBlock {
                     out.write(buf, 0, n);
                 }
             }
-            return total > 10000 && tmp.renameTo(dest);
+            return total > 1000 && tmp.renameTo(dest);
         } catch (Exception e) {
             return false;
         } finally {
