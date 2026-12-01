@@ -45,6 +45,8 @@
   - 한계: 사이트가 자기 도메인에 직접 올린 배너(도박 배너 등)는 도메인으로 구분이 안 돼 남을 수 있음. 영상 스트림 안에 들어간 광고는 제거하지 않음. 광고 차단 감지 사이트는 그 사이트 정책을 따름(우회하지 않음).
   - 확인: Java 단위 확인(목록 80,635개 읽기, 광고 도메인 차단·공식 방송/IPTV/유튜브 주소 통과). APK·TV 미확인.
 
+- **앱 빌드·릴리스 GitHub Actions** (`.github/workflows/android-release.yml`, 수동 실행): JDK 17·Gradle 8.9·러너의 Android SDK로 `assembleRelease`. 저장소 비밀값 `HOMETV_KEYSTORE_B64`(서명 키 base64, 선택: `HOMETV_STORE_PASSWORD`·`HOMETV_KEY_ALIAS`·`HOMETV_KEY_PASSWORD`, 없으면 android/androiddebugkey/android)이 있으면 그 키로 서명해 `app-v<versionName>` 릴리스에 `HomeTV.apk` 업로드, 없으면 빌드 확인만. 2026-12-01 v1.6 빌드 확인 성공(run 46606638010). 서명 키는 Windows PC에만 있어 비밀값 등록은 사용자가 그 PC에서 한 번 해야 함.
+
 ## 판단·보류한 것
 - 공중파·IPTV 30초 미리보기 제한 우회(로그인 우회 등)는 하지 않는다(유료·인증 보호조치 무력화).
 - `mytv.dothome.co.kr` 의 KBS 재송출 링크, 중국 커뮤니티의 한국 IPTV 재송출 주소는 기본 목록에 넣지 않는다. KBS는 기존 공식 라이브 사용.
