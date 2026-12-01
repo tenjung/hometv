@@ -1,0 +1,87 @@
+# 집TV 안드로이드 앱 빌드·릴리스.
+# - 서명 키 비밀값(HOMETV_KEYSTORE_B64)이 없으면 빌드만 확인한다(릴리스 안 함).
+# - 있으면 그 키로 서명해 GitHub 릴리스 app-v<versionName> 에 HomeTV.apk 를 올린다(앱의 업데이트 확인이 이걸 본다).
+name: Android release
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: 릴리스 설명
+        required: false
+        default: 집TV 앱 업데이트
+      release:
+        description: 서명 키가 있으면 릴리스까지 (false = 빌드 확인만)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: 서명 키 준비
+        id: key
+        env:
+          KEYSTORE_B64: ${{ secrets.HOMETV_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.HOMETV_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.HOMETV_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.HOMETV_KEY_PASSWORD }}
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/hometv.keystore"
+            {
+              echo "hometv.keystore=$RUNNER_TEMP/hometv.keystore"
+              echo "hometv.storePassword=${STORE_PASSWORD:-android}"
+              echo "hometv.keyAlias=${KEY_ALIAS:-androiddebugkey}"
+              echo "hometv.keyPassword=${KEY_PASSWORD:-android}"
+            } >> local.properties
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::서명 키 비밀값(HOMETV_KEYSTORE_B64)이 없어 빌드 확인만 합니다."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 빌드
+        run: gradle --no-daemon assembleRelease
+
+      - name: 버전
+        id: ver
+        run: echo "name=$(sed -n 's/.*versionName *= *"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: GitHub 릴리스
+        if: steps.key.outputs.signed == 'true' && inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+          TAG: app-v${{ steps.ver.outputs.name }}
+        run: |
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::$TAG 릴리스가 이미 있습니다. versionCode/versionName 을 올려 주세요."; exit 1
+          fi
+          cp app/build/outputs/apk/release/app-release.apk HomeTV.apk
+          gh release create "$TAG" HomeTV.apk -R "$GITHUB_REPOSITORY" --title "집TV 앱 ${{ steps.ver.outputs.name }}" --notes "$NOTES"
+
+      - name: APK 보관(빌드 확인용)
+        uses: actions/upload-artifact@v4
+        with:
+          name: HomeTV-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 7
