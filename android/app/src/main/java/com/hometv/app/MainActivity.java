@@ -12,8 +12,11 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.os.SystemClock;
 import android.text.InputType;
@@ -313,6 +316,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                if (chromeAutoHidden) showChrome();
                 updateWatchMode(url);
                 if (!address.hasFocus()) address.setText(url);
                 pageEditing = false;
@@ -702,6 +706,7 @@ public class MainActivity extends Activity {
     }
 
     private void focusToolbar() {
+        if (chromeAutoHidden) showChrome();
         View first = toolbar.getChildAt(0);
         if (first != null) first.requestFocus();
     }
@@ -734,6 +739,9 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
+        // 영상 재생 중 숨겨 둔 상태에서 키를 누르면 커서만 다시 보인다(위쪽 툴바는 맨 위로 올라갈 때 나타남).
+        lastKeyAt = SystemClock.uptimeMillis();
+        if (chromeAutoHidden) cursor.setAlpha(1f);
         // 뒤로 길게 누르기 = 메뉴(주소창·리모컨 방식·업데이트). 메뉴 버튼 없는 리모컨용.
         if (k == KeyEvent.KEYCODE_BACK) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 1 && customView == null) {
@@ -857,9 +865,54 @@ public class MainActivity extends Activity {
         web.saveState(outState);
     }
 
+    // ---------- 외부 사이트 영상 재생 중 툴바·진행 막대·커서 자동 숨김 ----------
+    // 앱에서 소리가 나는 동안(다른 사이트 플레이어가 iframe 안에 있어도 알 수 있다) 3초간 리모컨 입력이 없으면
+    // 위쪽 주소창·툴바·진행 막대와 커서 점을 숨긴다. 재생이 멈추거나 다른 페이지로 가면 다시 보인다.
+    private static final long CHROME_IDLE_MS = 3000;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private long lastKeyAt;
+    private boolean chromeAutoHidden;
+    private final Runnable mediaWatch = new Runnable() {
+        @Override
+        public void run() {
+            checkMedia();
+            ui.postDelayed(this, 1000);
+        }
+    };
+
+    private void checkMedia() {
+        String url = String.valueOf(web.getUrl());
+        if (customView != null || isHome(url)) {
+            if (chromeAutoHidden) showChrome();
+            return;
+        }
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        boolean playing = am != null && am.isMusicActive();
+        boolean idle = SystemClock.uptimeMillis() - lastKeyAt > CHROME_IDLE_MS;
+        if (playing && idle && !chromeAutoHidden && !toolbar.hasFocus() && !address.hasFocus()) hideChrome();
+        else if (!playing && chromeAutoHidden) showChrome();
+        else if (playing && idle && chromeAutoHidden && cursor.getAlpha() > 0f) cursor.setAlpha(0f);
+    }
+
+    private void hideChrome() {
+        chromeAutoHidden = true;
+        toolbar.setVisibility(View.GONE);
+        progress.setVisibility(View.GONE);
+        cursor.setAlpha(0f);
+        hideSystemBars();
+    }
+
+    private void showChrome() {
+        chromeAutoHidden = false;
+        toolbar.setVisibility(View.VISIBLE);
+        progress.setVisibility(web.getProgress() >= 100 ? View.INVISIBLE : View.VISIBLE);
+        cursor.setAlpha(1f);
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
+        ui.removeCallbacks(mediaWatch);
         CookieManager.getInstance().flush();
         web.onPause();
     }
@@ -868,6 +921,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         web.onResume();
+        ui.removeCallbacks(mediaWatch);
+        ui.postDelayed(mediaWatch, 1000);
     }
 
     @Override

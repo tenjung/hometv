@@ -23,6 +23,8 @@
 - **deuktv 재생 목록 기본 추가** (`worker/iptv.mjs` 기본 소스 v3): `https://flyingdeuk.github.io/kodi/deuktv.m3u` (64채널, 지역 MBC·SBS 계열·EBS·KTV 등 방송사 자체 스트림 위주). 이 중 `mytv.dothome.co.kr` 재송출 9개(KBS 1·2TV, KBS Drama·Joy, MBC Drama 등)는 소스별 `excludeHosts` 로 제외. iptv-org 대한민국은 v2로 이미 등록됨.
 - **리모컨 뒤로가기 → 왼쪽 메뉴** (`src/App.tsx`): 오른쪽 목록에 초점이 들어가면 히스토리 한 칸(`#browse`)을 쌓고, 뒤로가기로 빠지면 왼쪽 메뉴의 현재 항목으로 초점 이동. 메뉴에서 한 번 더 뒤로 하면 앱 메뉴(기존 동작). 시청 화면에서는 뒤로 → 목록 → 메뉴 순서. 앱(APK) 수정 없이 웹만으로 동작.
 
+- **앱 v1.6 (versionCode 7): 외부 사이트 영상 재생 중 바 자동 숨김** (`android/.../MainActivity.java`): 앱에서 소리가 나는 동안(`AudioManager.isMusicActive`, iframe 플레이어 포함) 리모컨 입력이 3초 없으면 위쪽 주소창·툴바·진행 막대와 커서 점을 숨긴다. 키를 누르면 커서만 다시 보이고, 맨 위로 올라가면 툴바가 나온다. 재생이 멈추거나 다른 페이지로 가면 원래대로. 집TV 시청 화면은 기존 방식(#watch) 그대로. 사이트 플레이어 자체의 조작 막대는 그 사이트가 정한다(대부분 입력이 없으면 스스로 숨음). **이 환경엔 Android SDK가 없어 빌드 못 함 → Windows PC에서 `powershell -File android\release.ps1 -Notes "..."` 로 빌드·릴리스 필요.** 소리 없는(음소거) 영상은 감지 안 됨.
+
 ## 판단·보류한 것
 - 공중파·IPTV 30초 미리보기 제한 우회(로그인 우회 등)는 하지 않는다(유료·인증 보호조치 무력화).
 - `mytv.dothome.co.kr` 의 KBS 재송출 링크, 중국 커뮤니티의 한국 IPTV 재송출 주소는 기본 목록에 넣지 않는다. KBS는 기존 공식 라이브 사용.
