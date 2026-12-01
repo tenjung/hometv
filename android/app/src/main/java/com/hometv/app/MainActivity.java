@@ -33,6 +33,7 @@ import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -63,6 +64,7 @@ public class MainActivity extends Activity {
     private static final String KEY_BOOKMARKS = "bookmarks";
     private static final String KEY_DESKTOP = "desktop_mode";
     private static final String KEY_AUTOFS = "auto_fullscreen";
+    private static final String KEY_ADBLOCK = "adblock";
     /** 집TV 운영 주소(Vercel). 집 밖·PC가 꺼져 있어도 접속된다. */
     private static final String DEFAULT_HOME = "https://hometv-kappa.vercel.app/";
     /** 예전 기본값(집 PC 서버). 이 값으로 저장된 기기는 운영 주소로 옮긴다. */
@@ -97,6 +99,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        adblock = new AdBlock(this);
+        adblock.load();
         tv = isTv();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -297,7 +301,16 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri target = request.getUrl();
                 String scheme = target.getScheme();
-                if ("http".equals(scheme) || "https".equals(scheme)) return false;
+                if ("http".equals(scheme) || "https".equals(scheme)) {
+                    // 광고 스크립트가 화면을 광고 페이지로 넘기는 것을 막는다(집TV 화면은 제외).
+                    if (adBlocking() && !isHome(target.toString()) && adblock.blocked(target.getHost())) {
+                        adBlockedToast();
+                        return true;
+                    }
+                    return false;
+                }
+                // 누르지 않았는데 다른 앱(마켓 등)을 여는 광고는 무시한다.
+                if (adBlocking() && !request.hasGesture()) return true;
                 // intent://, market:// 등은 설치된 앱으로 넘기고, 없으면 무시한다.
                 try {
                     Intent intent = "intent".equals(scheme)
@@ -313,6 +326,16 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                // 광고 서버로 가는 이미지·스크립트·iframe 요청을 빈 응답으로 막는다(WebView 요청 스레드).
+                if (request.isForMainFrame() || !adBlocking() || pageIsHome) return null;
+                if (!adblock.blocked(request.getUrl().getHost())) return null;
+                blockedCount++;
+                return new WebResourceResponse("text/plain", "utf-8", 204, "No Content",
+                        java.util.Collections.emptyMap(), new java.io.ByteArrayInputStream(new byte[0]));
+            }
+
+            @Override
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
                 // 집TV 웹이 #watch(시청 화면)로 바뀌면 툴바를 숨겨 전체화면으로 본다.
                 updateWatchMode(url);
@@ -322,6 +345,7 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 pseudoFs = false;
                 barsHidden = false;
+                pageIsHome = isHome(url);
                 mediaFrames.clear();
                 playingTicks = 0;
                 fsDoneUrl = "";
@@ -335,6 +359,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (!address.hasFocus()) address.setText(url);
+                if (!adsInAllFrames && !adScript.isEmpty() && adBlocking() && !isHome(url)) web.evaluateJavascript(adScript, null);
                 injectNav();
             }
 
@@ -365,6 +390,14 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         }
+        adScript = readAsset("adblock.js");
+        if (!adScript.isEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try {
+                WebViewCompat.addDocumentStartJavaScript(web, adScript, java.util.Collections.singleton("*"));
+                adsInAllFrames = true;
+            } catch (Exception ignored) {
+            }
+        }
         // 페이지 스크립트가 앱에 알려 주는 통로. 위험한 기능은 넣지 않는다(입력 상태·가장자리·커서 전환만).
         web.addJavascriptInterface(new NavBridge(), "HomeTVNative");
 
@@ -384,7 +417,9 @@ public class MainActivity extends Activity {
                 temp.setWebViewClient(new WebViewClient() {
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                        web.loadUrl(r.getUrl().toString());
+                        // 클릭할 때 뜨는 광고 새 창(팝언더)은 열지 않는다.
+                        if (adBlocking() && adblock.blocked(r.getUrl().getHost())) adBlockedToast();
+                        else web.loadUrl(r.getUrl().toString());
                         v.destroy();
                         return true;
                     }
@@ -616,6 +651,7 @@ public class MainActivity extends Activity {
                 "주소창으로 이동",
                 "리모컨 방식: " + (nav == NAV_FOCUS ? "자동 이동" : nav == NAV_CURSOR ? "커서" : "끔") + " → 바꾸기",
                 "영상 자동 전체화면: " + (prefs.getBoolean(KEY_AUTOFS, true) ? "켬" : "끔") + " → 바꾸기",
+                "광고 차단: " + (adBlocking() ? "켬 (목록 " + adblock.size() + "개, 이번 실행 " + blockedCount + "건 막음)" : "끔") + " → 바꾸기",
                 desktop ? "모바일 버전으로 보기" : "PC 버전으로 보기",
                 "집TV 홈 주소 변경",
                 "업데이트 확인 (현재 " + BuildConfig.VERSION_NAME + ")",
@@ -638,11 +674,16 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, next ? "외부 사이트 영상이 재생되면 자동으로 전체화면이 돼요." : "영상 자동 전체화면을 껐어요.", Toast.LENGTH_SHORT).show();
                     }
                     else if (which == 3) {
+                        prefs.edit().putBoolean(KEY_ADBLOCK, !adBlocking()).apply();
+                        Toast.makeText(this, adBlocking() ? "광고 차단을 켰어요." : "광고 차단을 껐어요. 화면을 새로 불러와요.", Toast.LENGTH_SHORT).show();
+                        web.reload();
+                    }
+                    else if (which == 4) {
                         prefs.edit().putBoolean(KEY_DESKTOP, !desktop).apply();
                         applyUserAgent();
                         web.reload();
-                    } else if (which == 4) showHomeDialog(false);
-                    else if (which == 5) updater.check(true);
+                    } else if (which == 5) showHomeDialog(false);
+                    else if (which == 6) updater.check(true);
                     else finish();
                 })
                 .setNegativeButton("닫기", null)
@@ -707,6 +748,12 @@ public class MainActivity extends Activity {
         @android.webkit.JavascriptInterface
         public void editing(boolean on) {
             runOnUiThread(() -> pageEditing = on);
+        }
+
+        /** 광고 가리기 스크립트(adblock.js)가 켜져 있는지 묻는다. */
+        @android.webkit.JavascriptInterface
+        public boolean adblockOn() {
+            return adBlocking(); // 집TV 화면에는 가릴 광고 자리가 없어 그대로 둬도 된다
         }
 
         /** 프레임 도우미(hidebars.js): 그 프레임에서 소리 나는 영상이 재생 중인지. 다른 앱 소리와 구분하려고 쓴다. */
@@ -987,6 +1034,25 @@ public class MainActivity extends Activity {
         String call = "window.__homeTvBars&&window.__homeTvBars(" + hide + ")";
         // 모든 프레임 주입이 안 되는 WebView 에서는 맨 위 프레임에라도 넣는다.
         web.evaluateJavascript(barsInAllFrames ? call : barsScript + ";" + call, null);
+    }
+
+    // ---------- 광고 차단 ----------
+    private AdBlock adblock;
+    private String adScript = "";
+    private boolean adsInAllFrames;
+    private volatile boolean pageIsHome = true;
+    private volatile int blockedCount;
+    private long adToastAt;
+
+    private boolean adBlocking() {
+        return prefs.getBoolean(KEY_ADBLOCK, true);
+    }
+
+    private void adBlockedToast() {
+        long now = SystemClock.uptimeMillis();
+        if (now - adToastAt < 5000) return;
+        adToastAt = now;
+        Toast.makeText(this, "광고 페이지를 막았어요.", Toast.LENGTH_SHORT).show();
     }
 
     // ---------- 자동 전체화면(외부 사이트) ----------
