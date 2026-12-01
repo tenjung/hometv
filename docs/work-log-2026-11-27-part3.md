@@ -30,6 +30,14 @@
   - 플레이어 막대 숨김 (`assets/hidebars.js`): 전체화면(사이트 전체화면·자동 전체화면)에서 재생 중 3초 입력이 없으면 사이트 플레이어의 조작 막대(Plyr·video.js·JW·ArtPlayer·DPlayer·YouTube·xgplayer 등 + 이름에 controls/controlbar/progress-bar 가 들어간 요소)를 투명하게 한다. 키를 누르면 바로 다시 보임. `androidx.webkit` 의 `addDocumentStartJavaScript` 로 모든 프레임에 넣고, 맨 위 프레임에서 postMessage 로 iframe 안까지 전달. (사용자 TV 사진: 전체화면에서도 사이트 재생 막대가 계속 보이던 문제)
   - 빌드 설정: `android.useAndroidX=true`, `androidx.webkit:webkit:1.12.1` 추가. Playwright로 iframe 막대 숨김·되돌림, iframe 전체화면 확대·복원 확인. 실제 TV·APK 빌드는 미확인.
 
+- **v1.6 릴리스 전 점검·수정**
+  1. 재생 감지: 기기 전체 소리(`isMusicActive`) 대신 프레임 도우미(`hidebars.js`)가 각 프레임의 *소리 나는 video* 재생·정지를 `HomeTVNative.media(frameId, on)` 으로 알린다 → 다른 앱 음악·음소거 광고에 반응하지 않음. 모든 프레임 주입이 안 되는 옛 WebView 만 `isMusicActive` 로 대신.
+  2. 막대 숨김 선택자: 이름 기반(`controls` 등) 규칙은 video·iframe 을 품은 요소를 제외(`:not(:has(video))`) → video.js `vjs-controls-enabled`, Plyr `plyr--hide-controls` 같은 플레이어 틀이 통째로 투명해지던 문제 수정. 정확한 선택자 규칙과 분리해 `:has` 미지원 시에도 정확한 규칙은 동작.
+  3. 폰 제외: 자동 숨김·자동 전체화면·막대 숨김은 TV에서만(폰은 터치가 입력으로 안 잡혀 숨긴 막대를 못 꺼냄).
+  4. 첫 누름은 보이기만: 막대·커서가 숨은 상태의 첫 방향키·확인은 보이기만 하고 동작(일시정지·클릭)은 하지 않음(뗄 때 신호도 삼킴).
+  5. 자동 전체화면 대상: 재생을 알린 iframe(부모로 postMessage 전달해 표시) → 이 문서의 소리 나는 video 순. 둘 다 없으면 아무것도 키우지 않음(광고·지도 확대 방지). 옛 WebView 는 화면 30% 이상인 가장 큰 영상·iframe.
+  - Playwright(가짜 앱 연결)로 확인: 막대만 숨고 플레이어 틀·영상 유지, 재생 없으면 'none', 재생 iframe 표시·선택·확대, 정지 보고.
+
 ## 판단·보류한 것
 - 공중파·IPTV 30초 미리보기 제한 우회(로그인 우회 등)는 하지 않는다(유료·인증 보호조치 무력화).
 - `mytv.dothome.co.kr` 의 KBS 재송출 링크, 중국 커뮤니티의 한국 IPTV 재송출 주소는 기본 목록에 넣지 않는다. KBS는 기존 공식 라이브 사용.

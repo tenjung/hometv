@@ -322,6 +322,7 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 pseudoFs = false;
                 barsHidden = false;
+                mediaFrames.clear();
                 playingTicks = 0;
                 fsDoneUrl = "";
                 if (chromeAutoHidden) showChrome();
@@ -707,6 +708,16 @@ public class MainActivity extends Activity {
         public void editing(boolean on) {
             runOnUiThread(() -> pageEditing = on);
         }
+
+        /** 프레임 도우미(hidebars.js): 그 프레임에서 소리 나는 영상이 재생 중인지. 다른 앱 소리와 구분하려고 쓴다. */
+        @android.webkit.JavascriptInterface
+        public void media(String frame, boolean on) {
+            if (frame == null || frame.length() > 64) return;
+            runOnUiThread(() -> {
+                if (on) mediaFrames.add(frame);
+                else mediaFrames.remove(frame);
+            });
+        }
     }
 
     private void placeCursor() {
@@ -765,9 +776,23 @@ public class MainActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
         // 영상 재생 중 숨겨 둔 상태에서 키를 누르면 커서만 다시 보인다(위쪽 툴바는 맨 위로 올라갈 때 나타남).
+        boolean keyDown = e.getAction() == KeyEvent.ACTION_DOWN;
+        // 막대·커서가 숨어 있을 때 첫 방향키·확인은 "보이기"만 한다(바로 일시정지·클릭되지 않게). 뗄 때 신호도 같이 삼킨다.
+        if (keyDown && e.getRepeatCount() == 0 && isRevealKey(k)
+                && (barsHidden || (chromeAutoHidden && cursorOn && cursor.getAlpha() == 0f))) {
+            lastKeyAt = SystemClock.uptimeMillis();
+            if (barsHidden) setBars(false);
+            cursor.setAlpha(1f);
+            swallowUp = k;
+            return true;
+        }
+        if (!keyDown && swallowUp == k) {
+            swallowUp = -1;
+            return true;
+        }
         lastKeyAt = SystemClock.uptimeMillis();
         if (chromeAutoHidden) cursor.setAlpha(1f);
-        if (barsHidden && e.getAction() == KeyEvent.ACTION_DOWN) setBars(false);
+        if (barsHidden && keyDown) setBars(false);
         // 뒤로 길게 누르기 = 메뉴(주소창·리모컨 방식·업데이트). 메뉴 버튼 없는 리모컨용.
         if (k == KeyEvent.KEYCODE_BACK) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 1 && customView == null) {
@@ -910,13 +935,19 @@ public class MainActivity extends Activity {
 
     private void checkMedia() {
         String url = String.valueOf(web.getUrl());
-        if (isHome(url)) {
+        // 리모컨으로 쓰는 TV에서만(폰은 터치라 입력 없음으로 잘못 판단할 수 있다). 집TV 화면은 웹이 직접 처리한다.
+        if (!tv || isHome(url)) {
             if (chromeAutoHidden) showChrome();
             if (barsHidden) setBars(false);
             return;
         }
-        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        boolean playing = am != null && am.isMusicActive();
+        // 모든 프레임에 도우미가 들어간 WebView 는 페이지 안 영상 재생만 본다. 아니면 기기 소리 재생 여부로 대신한다.
+        boolean playing;
+        if (barsInAllFrames) playing = !mediaFrames.isEmpty();
+        else {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            playing = am != null && am.isMusicActive();
+        }
         // 전체화면(사이트 전체화면 또는 자동 전체화면)에서 3초간 입력이 없으면 사이트 플레이어의 조작 막대를 숨긴다.
         boolean fullscreen = customView != null || pseudoFs;
         boolean quiet = SystemClock.uptimeMillis() - lastKeyAt > CHROME_IDLE_MS;
@@ -942,6 +973,14 @@ public class MainActivity extends Activity {
     private String barsScript = "";
     private boolean barsInAllFrames;
     private boolean barsHidden;
+    private final java.util.Set<String> mediaFrames = new java.util.HashSet<>();
+    private int swallowUp = -1;
+
+    private static boolean isRevealKey(int k) {
+        return k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_LEFT
+                || k == KeyEvent.KEYCODE_DPAD_RIGHT || k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER
+                || k == KeyEvent.KEYCODE_NUMPAD_ENTER;
+    }
 
     private void setBars(boolean hide) {
         barsHidden = hide;
@@ -973,7 +1012,7 @@ public class MainActivity extends Activity {
     /** 페이지에서 가장 큰 영상(또는 플레이어 iframe)을 화면 전체로 키우고, 커서 모드로 바꾼다(커서는 키를 누르면 보임). */
     private void enterPseudoFs(String url) {
         fsRetryAt = SystemClock.uptimeMillis() + 5000;
-        web.evaluateJavascript(fsScript + ";window.__homeTvFs.on()", result -> {
+        web.evaluateJavascript("window.__homeTvStrict=" + barsInAllFrames + ";" + fsScript + ";window.__homeTvFs.on()", result -> {
             String r = result == null ? "" : result.replace("\"", "");
             if (!r.equals("on") || !url.equals(String.valueOf(web.getUrl()))) return;
             pseudoFs = true;

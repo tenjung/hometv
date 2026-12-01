@@ -14,8 +14,27 @@
     return r.width * r.height;
   }
 
+  function audible(v) { return !v.paused && !v.ended && !v.muted && v.volume > 0; }
+
   function pick() {
-    var best = null, bestScore = 0;
+    // 1) 프레임 도우미가 알려 준 "소리 나는 영상이 있는 iframe"
+    var marked = window.__homeTvPlayingFrame;
+    if (marked && marked.isConnected && area(marked)) return marked;
+    // 2) 이 문서에서 소리 내며 재생 중인 가장 큰 video
+    var vids = document.querySelectorAll('video'), best = null, bestArea = 0;
+    for (var i = 0; i < vids.length; i++) {
+      var a = audible(vids[i]) ? area(vids[i]) : 0;
+      if (a > bestArea) { best = vids[i]; bestArea = a; }
+    }
+    if (best) return best;
+    // 모든 프레임에 도우미가 들어가 있는데도 못 찾았으면 엉뚱한 요소(광고·지도)를 키우지 않는다(앱이 __homeTvStrict 를 정함).
+    if (window.__homeTvStrict) return null;
+    return largest();
+  }
+
+  // 도우미가 없는 오래된 WebView 용: 화면의 30% 이상을 차지하는 가장 큰 영상·iframe
+  function largest() {
+    var best = null, bestScore = window.innerWidth * window.innerHeight * 0.3;
     var list = document.querySelectorAll('video, iframe, embed, object');
     for (var i = 0; i < list.length; i++) {
       var el = list[i], a = area(el);
