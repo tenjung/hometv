@@ -79,6 +79,16 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk HomeTV.apk
           gh release create "$TAG" HomeTV.apk -R "$GITHUB_REPOSITORY" --title "집TV 앱 ${{ steps.ver.outputs.name }}" --notes "$NOTES"
 
+      # 서명 키 비밀값이 없을 때: 빌드한 APK를 초안(비공개) 릴리스에 올려 두면, 키를 가진 쪽에서 받아 서명해 정식 릴리스로 올린다.
+      - name: 초안 릴리스에 APK 올리기(서명 전)
+        if: steps.key.outputs.signed != 'true' && inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk HomeTV-unsigned-build.apk
+          gh release create "build-${{ github.run_id }}" HomeTV-unsigned-build.apk -R "$GITHUB_REPOSITORY" --draft \
+            --title "빌드 ${{ steps.ver.outputs.name }} (${{ github.run_id }}, 서명 전)" --notes "서명 전 빌드. 이 초안은 서명 후 지워도 됩니다."
+
       - name: APK 보관(빌드 확인용)
         uses: actions/upload-artifact@v4
         with:
