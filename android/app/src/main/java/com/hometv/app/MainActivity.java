@@ -89,6 +89,8 @@ public class MainActivity extends Activity {
     /** 리모컨 방식: 끔(집TV 홈·폰) / 자동 이동(링크·버튼 사이 이동) / 커서. */
     private static final int NAV_OFF = 0, NAV_FOCUS = 1, NAV_CURSOR = 2;
     private int nav = NAV_OFF;
+    // 자동 이동 중 플레이어(iframe) 때문에 잠깐 커서로 바뀐 경우: 뒤로 = 자동 이동으로 복귀
+    private boolean cursorFromFocus;
     private boolean pageEditing;
     private boolean backLongPressed;
     private String navScript = "";
@@ -357,7 +359,7 @@ public class MainActivity extends Activity {
                 updateWatchMode(url);
                 if (!address.hasFocus()) address.setText(url);
                 pageEditing = false;
-                setNav(tv && !isHome(url) ? NAV_FOCUS : NAV_OFF);
+                setNav(tv && !isHome(url) ? NAV_CURSOR : NAV_OFF); // 외부 사이트는 커서(포인터) 모드로 시작
             }
 
             @Override
@@ -712,6 +714,7 @@ public class MainActivity extends Activity {
 
     private void setNav(int mode) {
         nav = mode;
+        cursorFromFocus = false;
         setCursor(mode == NAV_CURSOR);
         if (mode == NAV_FOCUS) injectNav();
         else web.evaluateJavascript("window.__tvnav&&window.__tvnav.off()", null);
@@ -745,6 +748,7 @@ public class MainActivity extends Activity {
         cx = Math.max(0, Math.min(web.getWidth() - 1, fx * web.getWidth()));
         cy = Math.max(0, Math.min(web.getHeight() - 1, fy * web.getHeight()));
         setNav(NAV_CURSOR);
+        cursorFromFocus = true;
         Toast.makeText(this, "플레이어 조작은 커서로 해요. 끝나면 뒤로 버튼을 누르세요.", Toast.LENGTH_LONG).show();
     }
 
@@ -929,8 +933,8 @@ public class MainActivity extends Activity {
         } else if (address.hasFocus() || (toolbar.hasFocus() && !web.hasFocus())) {
             hideKeyboard();
             web.requestFocus();
-        } else if (nav == NAV_CURSOR && tv && !isHome(String.valueOf(web.getUrl()))) {
-            // 커서 모드(플레이어 조작 등)에서 뒤로 = 자동 이동으로 복귀
+        } else if (nav == NAV_CURSOR && cursorFromFocus && tv && !isHome(String.valueOf(web.getUrl()))) {
+            // 자동 이동 중 플레이어 조작용으로 바뀐 커서 모드에서 뒤로 = 자동 이동으로 복귀
             setNav(NAV_FOCUS);
         } else if (pageEditing) {
             pageEditing = false;
