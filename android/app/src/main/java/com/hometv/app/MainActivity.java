@@ -365,6 +365,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (!address.hasFocus()) address.setText(url);
+                if (tv && !liteInAllFrames && !liteScript.isEmpty()) web.evaluateJavascript(liteScript, null);
                 if (!adsInAllFrames && !adScript.isEmpty() && adBlocking() && !isHome(url)) web.evaluateJavascript(adScript, null);
                 injectNav();
             }
@@ -385,6 +386,13 @@ public class MainActivity extends Activity {
             navScript = out.toString("UTF-8");
         } catch (Exception e) {
             navScript = "";
+        }
+        liteScript = tv ? readAsset("tv-lite.js") : "";
+        if (!liteScript.isEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try {
+                WebViewCompat.addDocumentStartJavaScript(web, liteScript, java.util.Collections.singleton("*"));
+                liteInAllFrames = true;
+            } catch (Exception ignored) { }
         }
         fsScript = readAsset("autofs.js");
         barsScript = readAsset("hidebars.js");
@@ -764,6 +772,12 @@ public class MainActivity extends Activity {
             return adBlocking(); // 집TV 화면에는 가릴 광고 자리가 없어 그대로 둬도 된다
         }
 
+        @android.webkit.JavascriptInterface
+        public boolean isHomeHost(String host) {
+            String homeHost = Uri.parse(home()).getHost();
+            return host != null && homeHost != null && homeHost.equalsIgnoreCase(host);
+        }
+
         /** 이 프레임 주소(호스트)에 넣을 광고 칸 숨김 CSS(국내 필터 목록의 사이트별·전체 규칙). */
         @android.webkit.JavascriptInterface
         public String adCss(String host) {
@@ -1033,6 +1047,8 @@ public class MainActivity extends Activity {
 
     // ---------- 전체화면 중 사이트 플레이어 조작 막대 숨김 ----------
     private String barsScript = "";
+    private String liteScript = "";
+    private boolean liteInAllFrames;
     private boolean barsInAllFrames;
     private boolean barsHidden;
     private final java.util.Set<String> mediaFrames = new java.util.HashSet<>();

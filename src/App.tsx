@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {memo,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowUpRight,Check,ChevronLeft,ChevronRight,Clock3,ExternalLink,Heart,Home,LayoutGrid,LoaderCircle,LockKeyhole,LogOut,Monitor,Play,Plus,Radio,Search,Settings,ShieldCheck,Signal,SlidersHorizontal,Sparkles,Tv,Wifi,X} from 'lucide-react';
 import {api,Dialog,external,isDirectLive,isSbsLogin,playBadge,useRemoteNavigation,useStored} from './lib';
 import type {Channel,Session,View} from './types';
@@ -6,6 +6,7 @@ import {Watch} from './Watch';
 import {Manage} from './Manage';
 import {IptvPage,iptvChannels,type IptvSource} from './iptv';
 import {getSbsChannel,getOfficialChannel} from '../shared/playback.mjs';
+import {isTvDevice} from './performance';
 
 type Layer={type:'watch';id:string}|{type:'help'}|{type:'manage'}|{type:'admin'}|{type:'settings'}|null;
 // 왼쪽 메뉴(유튜브 TV식). 평소엔 아이콘만, 메뉴에 초점이 가면 이름과 함께 펼쳐진다.
@@ -22,11 +23,11 @@ function PinForm({admin=false,onSuccess,onCancel}:{admin?:boolean;onSuccess:(s:S
 }
 
 // 채널 카드의 로고/문구. 홈 타일과 상단 배너에서 함께 쓴다.
-function artMark(channel:Channel){
+function artMark(channel:Channel,lite=false){
  const sbs=getOfficialChannel(channel);
  // 로고 채널: 같은 이미지를 흐리게 깔아 카드를 채널 색으로 채우고, 원본 로고는 크게 가운데에 둔다.
  if(channel.logo){const hide=(e:React.SyntheticEvent<HTMLImageElement>)=>{e.currentTarget.closest('.art-type')?.classList.add('logo-failed');};
-  return <><span className="logo-backdrop" aria-hidden="true"><img src={channel.logo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={hide}/></span><img className="channel-logo" src={channel.logo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={hide}/><em className="logo-group">{channel.iptv?.group||'IPTV'}</em></>;}
+  return <>{!lite&&<span className="logo-backdrop" aria-hidden="true"><img src={channel.logo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={hide}/></span>}<img className="channel-logo" src={channel.logo} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={hide}/><em className="logo-group">{channel.iptv?.group||'IPTV'}</em></>;}
  if(channel.art==='solo')return <><small>나는</small><strong>SOLO</strong><em>그들의 사랑은 계속된다</em></>;
  if(channel.art==='sample')return <><small>TAKE A LITTLE BREAK</small><strong>A little<br/>bloom.</strong><em>플레이어 체험</em></>;
  const word=sbs?sbs.name:channel.art==='sbs'?'SBS':channel.art==='kbs'?'KBS':channel.art==='ebs'?'EBS':channel.art==='mbc'?'MBC':channel.art==='drama'?'RE:PLAY':channel.kind==='external'&&channel.art==='custom'?channel.title.split(' ')[0]:<Tv size={46}/>;
@@ -59,21 +60,21 @@ function StatusChip({channel}:{channel:Channel}){
 
 type TileSize='app'|'wide';
 
-function Tile({channel,size,onOpen,onFocus,program}:{channel:Channel;size:TileSize;onOpen:()=>void;onFocus:()=>void;program?:React.ReactNode}){
- return <button className={'gtv-tile '+size} onClick={onOpen} onFocus={onFocus} onMouseEnter={onFocus} data-channel-id={channel.id} aria-label={`${channel.title}, ${groupLabel(channel)}`}>
+const Tile=memo(function Tile({channel,size,onOpen,onFocus,program,lite=false}:{channel:Channel;size:TileSize;onOpen:(id:string)=>void;onFocus:(id:string)=>void;program?:React.ReactNode;lite?:boolean}){
+ return <button className={'gtv-tile '+size} onClick={()=>onOpen(channel.id)} onFocus={()=>onFocus(channel.id)} onMouseEnter={()=>onFocus(channel.id)} data-channel-id={channel.id} aria-label={`${channel.title}, ${groupLabel(channel)}`}>
   <span className={'gtv-art art-'+channel.art}>
    <span className="art-noise"/>
    <StatusChip channel={channel}/>
-   <span className="art-type">{artMark(channel)}</span>
+   <span className="art-type">{artMark(channel,lite)}</span>
   </span>
   <span className="gtv-label"><strong>{channel.title}</strong>{size==='wide'&&(program||<small>{isSbsLogin(channel)?'SBS 공식 사이트 · 로그인 후 전체 시청':channel.subtitle||groupLabel(channel)}</small>)}</span>
  </button>;
-}
+});
 
-function Hero({channel}:{channel:Channel}){
+function Hero({channel,lite=false}:{channel:Channel;lite?:boolean}){
  return <section className="gtv-hero" aria-live="polite">
   <div className={'gtv-hero-bg art-'+channel.art} aria-hidden="true"/>
-  <div className="gtv-hero-art" aria-hidden="true"><span className="art-type">{artMark(channel)}</span></div>
+  <div className="gtv-hero-art" aria-hidden="true"><span className="art-type">{artMark(channel,lite)}</span></div>
   <div className="gtv-hero-shade"/>
   <div className="gtv-hero-copy">
    <span className="gtv-kicker">{isDirectLive(channel)&&<span className="gtv-dot"/>}{groupLabel(channel)}</span>
@@ -88,16 +89,29 @@ function Hero({channel}:{channel:Channel}){
 const EXTERNAL_GROUPS=['지상파 온에어','종편 · 뉴스 온에어','유튜브 뉴스 라이브','방송사 다시보기','OTT (로그인 필요)','기타 링크'];
 const externalGroup=(c:Channel)=>c.group||(c.badge==='공식'?(c.category==='vod'?'방송사 다시보기':'지상파 온에어'):'기타 링크');
 
+// Keep clock updates out of the catalog tree and stop them behind a player/dialog.
+function StatusBar({admin,onLogout,paused}:{admin:boolean;onLogout:()=>void;paused:boolean}){
+ const [clock,setClock]=useState(()=>new Date());
+ useEffect(()=>{
+  if(paused)return;
+  const tick=()=>{if(!document.hidden)setClock(new Date());};
+  tick();const timer=setInterval(tick,60000);
+  document.addEventListener('visibilitychange',tick);
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',tick);};
+ },[paused]);
+ return <div className="top-status" hidden={paused}>{admin&&<button className="gtv-icon" onClick={onLogout} aria-label="관리자 접속 종료" title="관리자 접속 종료"><LogOut size={20}/></button>}<time>{clock.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Seoul'})}</time></div>;
+}
+
 export default function App(){
  useRemoteNavigation();
  const [liveGroup,setLiveGroup]=useState('all');
  const [session,setSession]=useState<Session|null>(null),[initialError,setInitialError]=useState(''),[channels,setChannels]=useState<Channel[]>([]),[loading,setLoading]=useState(false),[catalogError,setCatalogError]=useState('');
  const [view,setView]=useState<View>('home'),[query,setQuery]=useState(''),[layer,setLayer]=useState<Layer>(null),[toast,setToast]=useState('');
  const [favorites,setFavorites]=useStored<string[]>('hometv-favorites',[]),[recent,setRecent]=useStored<string[]>('hometv-recent',[]),[tv,setTv]=useStored<boolean>('hometv-tv',/Android.*(TV|BRAVIA|AFT|SHIELD)|GoogleTV/i.test(navigator.userAgent));
- const [clock,setClock]=useState(new Date());
+ const lite=isTvDevice()||tv;
  const [iptvSources,setIptvSources]=useState<IptvSource[]>([]);
  async function load(){setLoading(true);setCatalogError('');try{const data=await api<{channels:Channel[]}>('/channels');setChannels(data.channels);api<{sources:IptvSource[]}>('/iptv').then(d=>setIptvSources(d.sources)).catch(()=>{});}catch(e){setCatalogError((e as Error).message);}finally{setLoading(false);}}
- useEffect(()=>{api<Session>('/session').then(setSession).catch(e=>setInitialError(e.message));const timer=setInterval(()=>setClock(new Date()),30000);const expired=()=>{setSession({authenticated:true,admin:false});setLayer(null);};window.addEventListener('session-expired',expired);return()=>{clearInterval(timer);window.removeEventListener('session-expired',expired);};},[]);
+ useEffect(()=>{api<Session>('/session').then(setSession).catch(e=>setInitialError(e.message));const expired=()=>{setSession({authenticated:true,admin:false});setLayer(null);};window.addEventListener('session-expired',expired);return()=>window.removeEventListener('session-expired',expired);},[]);
  useEffect(()=>{if(session?.authenticated)void load();},[session?.authenticated,session?.admin]);
  // 첫 리모컨 입력이 검색으로 가지 않도록 홈 메뉴에서 시작한다.
  useEffect(()=>{if(session?.authenticated)document.querySelector<HTMLElement>('.rail-item[data-view="home"]')?.focus({preventScroll:true});},[session?.authenticated]);
@@ -137,7 +151,9 @@ export default function App(){
  const featuredChannel=visible.find(c=>c.id===featured)||homeDefault;
  const isHome=view==='home';
  function watch(id:string){const c=everything.find(x=>x.id===id);if(c&&isSbsLogin(c)){markRecent(id);external(c.originalUrl||c.url);return;}open({type:'watch',id});}
- function tile(c:Channel,size:TileSize,program?:React.ReactNode){return <Tile key={c.id} channel={c} size={size} program={program} onOpen={()=>watch(c.id)} onFocus={()=>setFeatured(c.id)}/>;}
+ const watchRef=useRef(watch);watchRef.current=watch;
+ const openTile=useCallback((id:string)=>watchRef.current(id),[]);
+ function tile(c:Channel,size:TileSize,program?:React.ReactNode){return <Tile key={c.id} channel={c} size={size} lite={lite} program={program} onOpen={openTile} onFocus={setFeatured}/>;}
  function row(title:string,items:Channel[],size:TileSize='wide',more?:()=>void){
   if(!items.length)return null;
   return <section className="gtv-row" key={title}><div className="gtv-row-head"><h2>{title}</h2>{more&&<button className="gtv-more" onClick={more}>전체 보기<ChevronRight size={16}/></button>}</div><div className={'gtv-track '+size}>{items.map(c=>tile(c,size))}</div></section>;
@@ -147,23 +163,22 @@ export default function App(){
  function switchChannel(id:string){const c=everything.find(x=>x.id===id);if(c&&isSbsLogin(c)){markRecent(id);external(c.originalUrl||c.url);return;}history.replaceState(history.state,'','#watch');setLayer({type:'watch',id});}
  async function logout(){try{await api('/logout',{method:'POST',body:'{}'});setSession({authenticated:true,admin:false});setToast('관리자 접속을 마쳤어요.');}catch(e){setToast((e as Error).message);}}
  const active=layer?.type==='watch'?(channels.find(c=>c.id===layer.id)||allIptv.find(c=>c.id===layer.id)):null;
- const time=clock.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Seoul'});
  if(!session)return <div className="boot"><Brand/>{initialError?<><p role="alert">{initialError}</p><button className="secondary" onClick={()=>location.reload()}>다시 불러오기</button></>:<LoaderCircle className="spin" size={28}/>}</div>;
  if(!session.authenticated)return <main className="login-page"><section className="login-story"><Brand/><div className="login-message"><span className="eyebrow">YOUR VERY OWN SCREEN</span><h2>오늘도, 집이<br/>가장 좋은<br/><span>영화관.</span></h2><p>좋아하는 방송과 이야기들을 한곳에.<br/>우리 가족만의 TV가 시작됩니다.</p><div className="login-perks"><span><Tv size={16}/>안드로이드 TV</span><span><Monitor size={16}/>PC</span><span><Heart size={16}/>우리 가족</span></div></div><div className="login-caption">조금 더 편안한 우리집의 저녁 · 집TV</div></section><section className="login-entry"><PinForm onSuccess={setSession}/><button className="login-admin" onClick={()=>open({type:'admin'})}><Settings size={15}/>관리자로 접속</button></section>{layer?.type==='admin'&&<Dialog title="관리자 접속" onClose={close}><PinForm admin onSuccess={s=>{setSession(s);close();}} onCancel={close}/></Dialog>}</main>;
  return <div className={'gtv-shell rail-layout'+(railOpen?' rail-open':'')}>
- <nav className="rail" aria-label="주 메뉴" onFocus={()=>{setRailOpen(true);leaveBrowse();}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setRailOpen(false);}} onMouseEnter={()=>setRailOpen(true)} onMouseLeave={()=>{if(!(document.activeElement as HTMLElement)?.closest('.rail'))setRailOpen(false);}} onKeyDown={e=>{if(e.key==='ArrowRight'||e.key==='Enter'){const t=(e.target as HTMLElement).dataset.view;if(t==='settings')return;e.preventDefault();e.stopPropagation();enterContent();}}}>
+ <nav className="rail" hidden={!!active} aria-label="주 메뉴" onFocus={()=>{setRailOpen(true);leaveBrowse();}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setRailOpen(false);}} onMouseEnter={()=>setRailOpen(true)} onMouseLeave={()=>{if(!(document.activeElement as HTMLElement)?.closest('.rail'))setRailOpen(false);}} onKeyDown={e=>{if(e.key==='ArrowRight'||e.key==='Enter'){const t=(e.target as HTMLElement).dataset.view;if(t==='settings')return;e.preventDefault();e.stopPropagation();enterContent();}}}>
   <div className="rail-brand"><Brand/></div>
   {navs.filter(n=>n.id!=='iptv'||iptvSources.length>0).map(({id,name,icon:Icon})=><button key={id} data-view={id} className={'rail-item'+(view===id?' active':'')} aria-current={view===id?'page':undefined} onFocus={()=>navigate(id)} onClick={()=>{navigate(id);enterContent();}}><Icon size={24}/><span>{name}</span></button>)}
   <span className="rail-gap"/>
   <button data-view="settings" className="rail-item" onClick={()=>open({type:'settings'})}><Settings size={24}/><span>설정</span></button>
  </nav>
- <div className="rail-dim" aria-hidden="true"/>
- <div className="top-status">{session.admin&&<button className="gtv-icon" onClick={logout} aria-label="관리자 접속 종료" title="관리자 접속 종료"><LogOut size={20}/></button>}<time>{time}</time></div>
- <main className="gtv-main" id="main-content" onFocus={enterBrowse}>
+ <div className="rail-dim" aria-hidden="true" hidden={!!active}/>
+ <StatusBar admin={session.admin} onLogout={logout} paused={!!layer}/>
+ <main className="gtv-main" id="main-content" onFocus={enterBrowse} hidden={!!active}>
   {catalogError?<div className="empty-state"><Wifi/><h2>목록을 불러오지 못했어요</h2><p role="alert">{catalogError}</p><button className="secondary" onClick={load}>다시 시도</button></div>
   :loading&&channels.length===0?<div className="empty-state"><LoaderCircle className="spin"/><p>우리집 TV를 준비하고 있어요.</p></div>
   :isHome?<>
-   {featuredChannel&&<Hero channel={featuredChannel}/>}
+   {featuredChannel&&<Hero channel={featuredChannel} lite={lite}/>}
    <div className="gtv-rows">
     {row('이어서 보기',continueRow,'wide')}
     {row('지금 바로 LIVE',directLiveRow,'wide')}
@@ -177,7 +192,7 @@ export default function App(){
    {view==='live'&&<div className="live-filters" role="group" aria-label="라이브 채널 분류">{[['all','전체'],['kbs','KBS'],['tv','SBS TV'],['24tv','24시간 TV'],['custom','우리집 채널']].map(([id,label])=><button key={id} className={liveGroup===id?'selected':''} aria-pressed={liveGroup===id} onClick={()=>setLiveGroup(id)}>{label}</button>)}</div>}
    {view==='radio'&&<div className="live-filters" role="group" aria-label="라디오 분류">{[['all','전체'],['kbs','KBS'],['sbs','SBS']].map(([id,label])=><button key={id} className={liveGroup===id?'selected':''} aria-pressed={liveGroup===id} onClick={()=>setLiveGroup(id)}>{label}</button>)}</div>}
    {view==='external'?<div className="external-page"><p className="external-note">방송사 공식 사이트로 이동해서 봐요. 리모컨 <kbd>뒤로</kbd>로 집TV에 돌아올 수 있어요.</p>{[...EXTERNAL_GROUPS,...new Set(filtered.map(externalGroup))].filter((g,i,a)=>a.indexOf(g)===i).map(g=>{const items=filtered.filter(c=>externalGroup(c)===g);return items.length?<section className="gtv-row" key={g}><div className="gtv-row-head"><h2>{g}</h2></div><div className="gtv-grid">{items.map(c=>tile(c,'wide'))}</div></section>:null;})}</div>
-   :view==='iptv'?<IptvPage sources={iptvSources} render={(c,program)=>tile(c,'wide',program)}/>
+   :view==='iptv'?<IptvPage sources={iptvSources} active={!active} render={(c,program)=>tile(c,'wide',program)}/>
    :filtered.length?<div className="gtv-grid">{filtered.map(c=>tile(c,'wide'))}</div>
    :<div className="empty-state">{view==='favorites'?<Heart/>:view==='recent'?<Clock3/>:<Search/>}<h2>{view==='search'&&!query?'채널 이름을 입력해 보세요':query?'찾는 항목이 없어요':view==='favorites'?'좋아하는 방송을 담아보세요':view==='recent'?'아직 이용한 항목이 없어요':'등록된 항목이 없어요'}</h2><p>{query?'등록한 제목이나 설명으로 다시 검색해 주세요.':view==='favorites'?'시청 화면의 하트를 누르면 이곳에 모아드려요.':'홈에서 방송을 선택하거나 관리 화면에서 링크를 추가해 주세요.'}</p><button className="secondary" onClick={()=>navigate('home')}>홈으로</button></div>}
   </>}

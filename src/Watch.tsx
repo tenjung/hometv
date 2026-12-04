@@ -1,6 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
 import {AlertCircle,ChevronDown,ChevronUp,ExternalLink,Flag,Heart,LoaderCircle,Maximize,Pause,Play,Radio,RotateCcw,SkipBack,SkipForward,Volume2,VolumeX,X} from 'lucide-react';
-import QRCode from 'qrcode';
 import {api,external,playBadge,validHttps,useStored} from './lib';
 import {nextDramaUrl,savedDramaUrl} from '../shared/drama-links.mjs';
 import type {Channel} from './types';
@@ -8,6 +7,7 @@ import {resolvePlayback,getOfficialChannel} from '../shared/playback.mjs';
 import {mediaRemoteAction,playerRemoteAction} from '../shared/remote.mjs';
 import {nowNext} from '../shared/iptv.mjs';
 import {useEpg,ProgramLine,hhmm} from './iptv';
+import {revealFocus} from './performance';
 
 type Panel='info'|'channels'|null;
 const PANEL_HASH='#watch-panel';
@@ -18,6 +18,7 @@ export function Watch({channel:c,related=[],listTitle='',onSwitch,favorite,onFav
  const video=useRef<HTMLVideoElement>(null),player=useRef<HTMLDivElement>(null),hlsRef=useRef<import('hls.js').default|null>(null),visitRef=useRef(onVisit);visitRef.current=onVisit;
  const [playing,setPlaying]=useState(false),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[time,setTime]=useState(0),[duration,setDuration]=useState(0),[muted,setMuted]=useState(false),[qr,setQr]=useState(''),[reporting,setReporting]=useState(false),[retry,setRetry]=useState(0);
  const [panel,setPanel]=useState<Panel>(null),[hud,setHud]=useState(true),[pick,setPick]=useState(0);
+ const hudRef=useRef(hud);hudRef.current=hud;
  const official=getOfficialChannel(c),isIptv=c.kind==='iptv',broadcast=c.kind==='sbs-live'||c.kind==='kbs-live'||isIptv,isExternal=c.kind==='external';
  const [directoryUrls,setDirectoryUrls]=useStored<Record<string,string>>('hometv-drama-urls',{});
  const siteUrl=isExternal?savedDramaUrl(c.url,directoryUrls?.[c.id]):c.url;
@@ -52,10 +53,10 @@ export function Watch({channel:c,related=[],listTitle='',onSwitch,favorite,onFav
  function select(id:string){if(id===c.id){closePanel();return;}if(panelPushed.current){pendingSwitch.current=id;history.back();}else onSwitch?.(id);}
  useEffect(()=>{const pop=()=>{if(location.hash===PANEL_HASH)return;panelPushed.current=false;setPanel(null);clearTimeout(panelTimer.current);const id=pendingSwitch.current;pendingSwitch.current=null;if(id)onSwitch?.(id);};window.addEventListener('popstate',pop);return()=>{window.removeEventListener('popstate',pop);clearTimeout(panelTimer.current);};},[onSwitch]);
  // 채널 목록이 열리면 현재 채널에 초점을 둔다.
- useEffect(()=>{if(panel!=='channels')return;const el=stripRef.current?.querySelectorAll<HTMLButtonElement>('.strip-card')[pick];el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'});},[panel,pick]);
+ useEffect(()=>{if(panel!=='channels')return;const el=stripRef.current?.querySelectorAll<HTMLButtonElement>('.strip-card')[pick];if(el){el.focus({preventScroll:true});revealFocus(el);}},[panel,pick]);
  useEffect(()=>{if(panel==='info')player.current?.querySelector<HTMLButtonElement>('.info-actions button')?.focus();else if(!panel)(player.current?.querySelector<HTMLButtonElement>('.player-external .primary')||player.current)?.focus({preventScroll:true});},[panel]);
 
- useEffect(()=>{let alive=true;QRCode.toDataURL(originalUrl,{width:240,margin:2,color:{dark:'#15171c',light:'#ffffff'},errorCorrectionLevel:'M'}).then(data=>{if(alive)setQr(data);}).catch(()=>{});return()=>{alive=false;};},[originalUrl]);
+ useEffect(()=>{if(panel!=='info')return;let alive=true;import('qrcode').then(({default:QRCode})=>QRCode.toDataURL(originalUrl,{width:240,margin:2,color:{dark:'#15171c',light:'#ffffff'},errorCorrectionLevel:'M'})).then(data=>{if(alive)setQr(data);}).catch(()=>{});return()=>{alive=false;};},[originalUrl,panel]);
 
  // 재생: 공식 채널은 연결할 때마다 새 주소를 받는다. 썸네일을 고른 동작이 곧 재생 요청이므로 바로 자동 재생한다.
  useEffect(()=>{
@@ -71,7 +72,7 @@ export function Watch({channel:c,related=[],listTitle='',onSwitch,favorite,onFav
   const canPlay=()=>{setBusy(false);void tryAutoplay();};
   const onPlaying=()=>{clearTimeout(timeout);if(previewLimit){if(!previewDeadline){previewDeadline=Date.now()+previewLimit*1000;try{sessionStorage.setItem(previewKey,String(previewDeadline));}catch{}}if(previewDeadline<=Date.now()){previewEnded();return;}previewTick();if(!previewTimer)previewTimer=setInterval(previewTick,500);}setPlaying(true);setBusy(false);setError('');if(!visited){visitRef.current();visited=true;}};
   let lastSave=0;
-  const update=()=>{setTime(v.currentTime);if(!isLive&&Date.now()-lastSave>3000){try{localStorage.setItem('hometv-progress-'+c.id,JSON.stringify({url:c.url,time:v.currentTime}));}catch{}lastSave=Date.now();}};
+  const update=()=>{if(!isLive&&hudRef.current)setTime(previous=>Math.floor(previous)===Math.floor(v.currentTime)?previous:v.currentTime);if(!isLive&&Date.now()-lastSave>3000){try{localStorage.setItem('hometv-progress-'+c.id,JSON.stringify({url:c.url,time:v.currentTime}));}catch{}lastSave=Date.now();}};
   const waiting=()=>{if(!v.paused)setBusy(true);};
   v.addEventListener('loadedmetadata',loaded);v.addEventListener('canplay',canPlay);v.addEventListener('error',failed);v.addEventListener('pause',pause);v.addEventListener('playing',onPlaying);v.addEventListener('timeupdate',update);v.addEventListener('waiting',waiting);
   const timeout=setTimeout(()=>{if(!v.readyState){controller.abort();setError('응답이 지연되고 있어요. 다시 시도하거나 원본 사이트에서 확인해 주세요.');setBusy(false);}},20000);

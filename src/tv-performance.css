@@ -1,0 +1,21 @@
+/* TV defaults: immediate input feedback, no decorative GPU layers. */
+[hidden]{display:none!important}
+html:is(.tv-mode,.hometv-lite),html:is(.tv-mode,.hometv-lite) *,html:is(.tv-mode,.hometv-lite) *::before,html:is(.tv-mode,.hometv-lite) *::after{
+ animation:none!important;transition:none!important;scroll-behavior:auto!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important
+}
+html:is(.tv-mode,.hometv-lite) .gtv-art,
+html:is(.tv-mode,.hometv-lite) .strip-card,
+html:is(.tv-mode,.hometv-lite) .channel-logo,
+html:is(.tv-mode,.hometv-lite) .rail,
+html:is(.tv-mode,.hometv-lite) .primary{box-shadow:none!important}
+html:is(.tv-mode,.hometv-lite) .gtv-tile .gtv-art,
+html:is(.tv-mode,.hometv-lite) .strip-card,
+html:is(.tv-mode,.hometv-lite) .info-actions .secondary,
+html:is(.tv-mode,.hometv-lite) button:active{transform:none!important}
+html:is(.tv-mode,.hometv-lite) .gtv-tile:focus-visible .gtv-art{outline:3px solid #fff;outline-offset:3px}
+html:is(.tv-mode,.hometv-lite) .strip-card.picked,
+html:is(.tv-mode,.hometv-lite) .strip-card:focus-visible{outline:3px solid #fff;outline-offset:2px}
+html:is(.tv-mode,.hometv-lite) .logo-backdrop,
+html:is(.tv-mode,.hometv-lite) .art-noise,
+html:is(.tv-mode,.hometv-lite) .hero-grain{display:none!important}
+html:is(.tv-mode,.hometv-lite) .top-status{background:#101117}

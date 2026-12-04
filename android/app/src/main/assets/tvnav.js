@@ -13,7 +13,15 @@
   var box = document.createElement('div');
   box.setAttribute('data-tvnav', '');
   box.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;border-radius:8px;' +
-    'box-shadow:0 0 0 4px #e45a3c,0 0 0 7px rgba(255,255,255,.9),0 6px 24px rgba(0,0,0,.5);display:none';
+    'border:3px solid #e45a3c;box-sizing:border-box;display:none';
+  var cached = null;
+  var rects = new Map();
+  var resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleDraw) : null;
+  var frame = 0;
+  function scheduleDraw() {
+    if (!enabled || !cur || document.hidden || frame) return;
+    frame = requestAnimationFrame(function () { frame = 0; draw(); });
+  }
 
   function attach() { if (!box.isConnected && document.documentElement) document.documentElement.appendChild(box); }
 
@@ -27,9 +35,9 @@
     return false;
   }
 
-  function visible(el) {
+  function visible(el, rect) {
     if (el.disabled || el === box) return false;
-    var r = el.getBoundingClientRect();
+    var r = rect || el.getBoundingClientRect();
     if (r.width < 6 || r.height < 6) return false;
     if (el.tagName === 'IFRAME' && (r.width < 150 || r.height < 90)) return false;
     var s = getComputedStyle(el);
@@ -38,14 +46,20 @@
   }
 
   function candidates() {
-    var out = [], all = document.querySelectorAll(SEL);
-    for (var i = 0; i < all.length; i++) if (visible(all[i])) out.push(all[i]);
+    var out = [], all = cached || (cached = Array.prototype.slice.call(document.querySelectorAll(SEL)));
+    rects = new Map();
+    for (var i = 0; i < all.length; i++) {
+      if (!all[i].isConnected) continue;
+      var rect = all[i].getBoundingClientRect();
+      if (visible(all[i], rect)) { out.push(all[i]); rects.set(all[i], rect); }
+    }
+    var members = new Set(out);
     // 크기가 거의 같은 부모/자식이 함께 잡히면 바깥 것만 남긴다.
     return out.filter(function (el) {
       var p = el.parentElement;
       while (p) {
-        if (out.indexOf(p) >= 0) {
-          var a = p.getBoundingClientRect(), b = el.getBoundingClientRect();
+        if (members.has(p)) {
+          var a = rects.get(p), b = rects.get(el);
           if (Math.abs(a.width - b.width) < 12 && Math.abs(a.height - b.height) < 12) return false;
           break;
         }
@@ -68,9 +82,11 @@
   }
 
   function select(el) {
+    if (resizeObserver && cur) resizeObserver.unobserve(cur);
     cur = el;
+    if (resizeObserver) resizeObserver.observe(el);
     attach();
-    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { }
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }); } catch (e) { }
     var r = el.getBoundingClientRect(), margin = Math.min(120, innerHeight * 0.15);
     if (r.top < margin) window.scrollBy(0, r.top - margin);
     else if (r.bottom > innerHeight - margin) window.scrollBy(0, r.bottom - innerHeight + margin);
@@ -81,7 +97,7 @@
   function startFrom(dir) {
     var best = null, bestScore = 1e12;
     candidates().forEach(function (el) {
-      var r = el.getBoundingClientRect();
+      var r = rects.get(el);
       if (!inView(r)) return;
       var s = dir === 'up' ? (innerHeight - r.bottom) + r.left * 0.2 : r.top + r.left * 0.2;
       if (s < bestScore) { bestScore = s; best = el; }
@@ -102,7 +118,7 @@
     var best = null, bestScore = 1e12, bestGap = 0;
     candidates().forEach(function (el) {
       if (el === cur || (cur && (cur.contains(el) || el.contains(cur)))) return;
-      var r = el.getBoundingClientRect();
+      var r = rects.get(el);
       var cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
       var ahead = horiz ? (cx - ax) * (forward ? 1 : -1) : (cy - ay) * (forward ? 1 : -1);
       if (ahead <= 2) return;
@@ -124,8 +140,8 @@
     var before = window.scrollY;
     window.scrollBy(0, (forward ? 1 : -1) * innerHeight * 0.6);
     if (window.scrollY !== before) {
-      if (cur && !inView(cur.getBoundingClientRect())) { cur = null; }
-      setTimeout(draw, 50);
+      if (cur && !inView(cur.getBoundingClientRect())) { if (resizeObserver) resizeObserver.unobserve(cur); cur = null; draw(); }
+      scheduleDraw();
       return 'ok';
     }
     if (best) { select(best); return 'ok'; }
@@ -168,15 +184,16 @@
 
   document.addEventListener('focusin', function (e) { if (native && editable(e.target)) native.editing(true); }, true);
   document.addEventListener('focusout', function (e) { if (native && editable(e.target)) native.editing(false); }, true);
-  window.addEventListener('scroll', draw, true);
-  window.addEventListener('resize', draw);
-  setInterval(draw, 400);
+  window.addEventListener('scroll', scheduleDraw, true);
+  window.addEventListener('resize', scheduleDraw);
+  document.addEventListener('visibilitychange', scheduleDraw);
+  new MutationObserver(function () { cached = null; scheduleDraw(); }).observe(document.documentElement, { childList: true, subtree: true });
 
   window.__tvnav = {
     key: key,
     back: back,
     current: function () { return cur; },
     on: function () { enabled = true; draw(); },
-    off: function () { enabled = false; draw(); }
+    off: function () { enabled = false; if (frame) { cancelAnimationFrame(frame); frame = 0; } draw(); }
   };
 })();

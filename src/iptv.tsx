@@ -18,20 +18,23 @@ export function iptvChannels(sources:IptvSource[]):Channel[]{
 
 // 편성표: 소스별로 필요한 채널만 받아 5분 동안 기억한다.
 const cache=new Map<string,{at:number;programs:Record<string,Program[]>}>();
-export function useEpg(sourceId:string|undefined,ids:string[]){
+export function useEpg(sourceId:string|undefined,ids:string[],active=true){
  const key=sourceId?sourceId+':'+ids.slice(0,400).join(','):'';
  const [programs,setPrograms]=useState<Record<string,Program[]>>(()=>cache.get(key)?.programs||{});
  const [now,setNow]=useState(Date.now());
- useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(t);},[]);
+ const [visible,setVisible]=useState(()=>!document.hidden);
+ useEffect(()=>{const changed=()=>setVisible(!document.hidden);document.addEventListener('visibilitychange',changed);return()=>document.removeEventListener('visibilitychange',changed);},[]);
+ const enabled=!!sourceId&&ids.length>0&&active&&visible;
+ useEffect(()=>{if(!enabled)return;setNow(Date.now());const t=setInterval(()=>setNow(Date.now()),60000);return()=>clearInterval(t);},[enabled]);
  useEffect(()=>{
-  if(!sourceId||!ids.length){setPrograms({});return;}
+  if(!enabled)return;
   const hit=cache.get(key);if(hit){setPrograms(hit.programs);if(Date.now()-hit.at<300000)return;}
-  let alive=true;
-  api<{programs:Record<string,Program[]>}>(`/iptv/epg?source=${encodeURIComponent(sourceId)}&ids=${encodeURIComponent(ids.slice(0,400).join(','))}`)
-   .then(d=>{cache.set(key,{at:Date.now(),programs:d.programs});if(alive)setPrograms(d.programs);}).catch(()=>{});
-  return()=>{alive=false;};
+  let alive=true;const controller=new AbortController();
+  api<{programs:Record<string,Program[]>}>(`/iptv/epg?source=${encodeURIComponent(sourceId!)}&ids=${encodeURIComponent(ids.slice(0,400).join(','))}`,{signal:controller.signal})
+   .then(d=>{if(!alive)return;cache.delete(key);cache.set(key,{at:Date.now(),programs:d.programs});if(cache.size>24)cache.delete(cache.keys().next().value!);setPrograms(d.programs);}).catch(()=>{});
+  return()=>{alive=false;controller.abort();};
  // eslint-disable-next-line react-hooks/exhaustive-deps
- },[key,Math.floor(now/300000)]);
+ },[key,enabled,Math.floor(now/300000)]);
  return {programs,now};
 }
 
@@ -46,14 +49,14 @@ export function ProgramLine({list,now,compact=false}:{list?:Program[];now:number
 }
 
 // IPTV 탭: 소스·분류 고르기 + 채널 격자(지금 방송 표시)
-export function IptvPage({sources,render}:{sources:IptvSource[];render:(c:Channel,program:React.ReactNode)=>React.ReactNode}){
+export function IptvPage({sources,render,active=true}:{sources:IptvSource[];render:(c:Channel,program:React.ReactNode)=>React.ReactNode;active?:boolean}){
  const [sourceId,setSourceId]=useState(sources[0]?.id||''),[group,setGroup]=useState(''),[limit,setLimit]=useState(120);
  const source=sources.find(s=>s.id===sourceId)||sources[0];
  const all=useMemo(()=>source?iptvChannels([source]):[],[source]);
  const groups=useMemo(()=>{const m=new Map<string,number>();for(const c of all){const g=c.iptv?.group||'기타';m.set(g,(m.get(g)||0)+1);}return [...m.entries()];},[all]);
  const shown=useMemo(()=>all.filter(c=>!group||(c.iptv?.group||'기타')===group),[all,group]);
  const visible=shown.slice(0,limit);
- const {programs,now}=useEpg(source?.hasEpg?source.id:undefined,visible.map(c=>c.id));
+ const {programs,now}=useEpg(source?.hasEpg?source.id:undefined,visible.map(c=>c.id),active);
  useEffect(()=>{setLimit(120);},[sourceId,group]);
  if(!source)return null;
  return <>

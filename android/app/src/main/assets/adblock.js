@@ -9,6 +9,8 @@
   window.__homeTvAds = true;
   var native = window.HomeTVNative;
   try { if (!native || !native.adblockOn || !native.adblockOn()) return; } catch (e) { return; }
+  // The app's own catalog has no ads; do not inspect it after every React update.
+  try { if (native.isHomeHost && native.isHomeHost(location.hostname)) return; } catch (e) {}
 
   var BASE = [
     'ins.adsbygoogle', '.adsbygoogle', '[id^="google_ads_"]', '[id^="div-gpt-ad"]', '[data-ad-slot]', '[data-ad-client]',
@@ -68,21 +70,20 @@
     return sizes.indexOf(w + 'x' + h) >= 0;
   }
 
-  function scanLinks(root) {
-    var links = (root.querySelectorAll ? root : document).querySelectorAll('a[href]');
-    for (var i = 0; i < links.length; i++) {
-      var a = links[i];
-      if (a.__homeTvSeen) continue;
+  function inspectLink(a) {
+      if (a.__homeTvSeen) return;
       var img = a.querySelector('img, picture img');
       var text = (a.textContent || '') + ' ' + (a.href || '') + ' ' + (img ? (img.alt || '') + ' ' + (img.src || '') : '');
       if (!img) {
         if (GAMBLE.test(text) && external(a)) { a.__homeTvSeen = true; hide(a); }
-        continue;
+        return;
       }
-      if (!img.complete) { img.addEventListener('load', function () { schedule(); }, { once: true }); continue; }
+      if (!img.complete) {
+        if (!img.__homeTvAdLoad) { img.__homeTvAdLoad = true; img.addEventListener('load', function () { enqueue(a); }, { once: true }); }
+        return;
+      }
       a.__homeTvSeen = true;
       if (external(a) && (bannerish(img) || GAMBLE.test(text))) hide(bannerBox(a));
-    }
   }
 
   // 배너 링크를 감싼 빈 칸(링크 하나만 든 작은 상자)까지 같이 숨긴다.
@@ -97,37 +98,69 @@
   }
 
   // 화면을 덮는 고정 광고 상자: position fixed/sticky, 화면의 15% 이상, 다른 사이트 링크가 있고 영상은 없음
-  function scanOverlays() {
-    var all = document.body ? document.body.querySelectorAll('div,section,aside,a') : [];
+  function inspectOverlay(el) {
     var vw = innerWidth, vh = innerHeight;
-    for (var i = 0; i < all.length && i < 4000; i++) {
-      var el = all[i];
-      if (el.__homeTvSeenFixed) continue;
       var cs = getComputedStyle(el);
-      if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
-      el.__homeTvSeenFixed = true;
+      if (cs.position !== 'fixed' && cs.position !== 'sticky') return;
       var r = el.getBoundingClientRect();
-      if (r.width * r.height < vw * vh * 0.15 && !(r.width > vw * 0.6 && r.height > 50)) continue;
-      if (hasPlayer(el)) continue;
+      if (r.width * r.height < vw * vh * 0.15 && !(r.width > vw * 0.6 && r.height > 50)) return;
+      if (hasPlayer(el)) return;
       var links = el.tagName === 'A' ? [el] : el.querySelectorAll('a[href]');
       var ext = 0;
       for (var j = 0; j < links.length; j++) if (external(links[j])) ext++;
       var text = (el.textContent || '');
       if ((ext > 0 && ext >= links.length / 2) || GAMBLE.test(text)) hide(el);
-    }
   }
 
-  var timer = 0;
+  // Inspect added subtrees in short batches, rather than rescanning the whole page.
+  var timer = 0, pending = [], queued = new WeakSet();
+  function enqueue(el) {
+    if (!el || el.nodeType !== 1 || queued.has(el) || /^hometv-/.test(el.id || '') || el.hasAttribute('data-tvnav')) return;
+    queued.add(el); pending.push(el); schedule();
+  }
+  function collect(root) {
+    if (!root) return;
+    enqueue(root);
+    if (root.querySelectorAll) {
+      var list = root.querySelectorAll('a[href],div,section,aside');
+      for (var i = 0; i < list.length; i++) enqueue(list[i]);
+    }
+    // A link added inside an existing overlay must recheck that overlay as well.
+    for (var p = root.parentElement, depth = 0; p && p !== document.body && depth < 6; p = p.parentElement, depth++) enqueue(p);
+  }
+  function flush() {
+    timer = 0;
+    if (document.hidden) return;
+    var start = Date.now(), count = 0;
+    while (count < pending.length && count < 60 && Date.now() - start < 6) {
+      var el = pending[count++]; queued.delete(el);
+      if (!el.isConnected || el.__homeTvHidden) continue;
+      try {
+        if (el.matches('a[href]')) inspectLink(el);
+        if (el.matches('div,section,aside,a')) inspectOverlay(el);
+      } catch (e) {}
+    }
+    pending.splice(0, count);
+    if (pending.length) schedule();
+  }
   function schedule() {
-    if (timer) return;
-    timer = setTimeout(function () { timer = 0; try { scanLinks(document); scanOverlays(); } catch (e) {} }, 400);
+    if (timer || document.hidden) return;
+    timer = setTimeout(flush, 80);
   }
 
   function start() {
     styles();
-    schedule();
-    try { new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
-    addEventListener('load', schedule);
+    collect(document.body || document.documentElement);
+    try { new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        var record = records[i];
+        enqueue(record.target);
+        for (var j = 0; j < record.addedNodes.length; j++) collect(record.addedNodes[j]);
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) { clearTimeout(timer); timer = 0; } else if (pending.length) schedule();
+    });
   }
   if (document.readyState === 'loading') { styles(); document.addEventListener('DOMContentLoaded', start); }
   else start();

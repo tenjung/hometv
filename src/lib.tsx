@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {getOfficialChannel} from '../shared/playback.mjs';
 import {createPortal} from 'react-dom';
+import {revealFocus} from './performance';
 
 export async function api<T=Record<string,unknown>>(path:string,options:RequestInit={}):Promise<T>{
   const response=await fetch('/api'+path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...options.headers}});
@@ -19,27 +20,46 @@ export function Dialog({title,onClose,children,wide=false,full=false}:{title:str
   return createPortal(<dialog ref={ref} className={'dialog'+(wide?' wide':'')+(full?' full':'')} aria-label={title} onCancel={e=>{e.preventDefault();closeRef.current();}} onClick={e=>{if(e.target===ref.current){const r=ref.current.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeRef.current();}}}>{children}</dialog>,document.body);
 }
 export function useRemoteNavigation(){
-  useEffect(()=>{function handle(e:KeyboardEvent){
+  useEffect(()=>{
+   const selector='button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]';
+   let cachedScope:ParentNode|null=null,cachedElements:HTMLElement[]=[];
+   const observer=new MutationObserver(()=>{cachedScope=null;});
+   observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','disabled','open','tabindex']});
+   function candidates(scope:ParentNode){if(scope!==cachedScope){cachedScope=scope;cachedElements=Array.from(scope.querySelectorAll<HTMLElement>(selector));}return cachedElements;}
+   function focus(el:HTMLElement){el.focus({preventScroll:true});revealFocus(el);}
+   function handle(e:KeyboardEvent){
     if(e.defaultPrevented||!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)||e.altKey||e.metaKey||e.ctrlKey)return;
     const active=document.activeElement as HTMLElement;
     if(active?.matches('textarea,select,[contenteditable=true],video,input[type=range],input[type=number]'))return;
     if(active?.matches('input')&&['ArrowLeft','ArrowRight'].includes(e.key))return;
-    const scope=document.querySelector('dialog[open]')||document;
+    const dialog=document.querySelector('dialog[open]'),scope=dialog||document;
+    const rail=active?.closest('.rail');
+    if(!dialog&&rail&&(e.key==='ArrowUp'||e.key==='ArrowDown')){
+     const items=Array.from(rail.querySelectorAll<HTMLElement>('.rail-item:not(:disabled)'));
+     const at=items.indexOf(active),next=items[at+(e.key==='ArrowUp'?-1:1)];
+     e.preventDefault();if(at>=0&&next)focus(next);return;
+    }
     // 검색은 홈 메뉴에서 위로 한 번 눌렀을 때만 방향키 탐색에 포함한다.
     const canEnterSearch=active?.matches('.rail-item[data-view="home"]')&&e.key==='ArrowUp';
-    const elements=Array.from(scope.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]')).filter(el=>el.getClientRects().length>0&&!el.closest('[hidden]')&&(!el.matches('.rail-item[data-view="search"]')||canEnterSearch));
-    if(!elements.length)return;e.preventDefault();
-    if(!active||(!elements.includes(active)&&!active.matches('.rail-item[data-view="search"]'))){(elements.find(el=>el.matches('.rail-item[data-view="home"]'))||elements[0]).focus({preventScroll:true});return;}
-    const rect=active.getBoundingClientRect(),x=rect.left+rect.width/2,y=rect.top+rect.height/2;
     const horizontal=e.key==='ArrowLeft'||e.key==='ArrowRight',positive=e.key==='ArrowRight'||e.key==='ArrowDown';
+    // Left/right on a channel row never needs to scan the rest of the catalog.
+    const row=horizontal?active?.closest('.gtv-track,.gtv-grid,.live-filters'):null;
+    const searchScope=row||scope;
+    const rects=new Map<HTMLElement,DOMRect>();
+    const elements=candidates(searchScope).filter(el=>{
+     if(el.closest('[hidden]')||el.matches(':disabled')||el.matches('.rail-item[data-view="search"]')&&!canEnterSearch)return false;
+     const r=el.getBoundingClientRect();if(!r.width||!r.height)return false;rects.set(el,r);return true;
+    });
+    if(!elements.length)return;e.preventDefault();
+    if(!active||(!elements.includes(active)&&!active.matches('.rail-item[data-view="search"]'))){focus(elements.find(el=>el.matches('.rail-item[data-view="home"]'))||elements[0]);return;}
+    const rect=rects.get(active)||active.getBoundingClientRect(),x=rect.left+rect.width/2,y=rect.top+rect.height/2;
     let target:HTMLElement|null=null,best=Infinity;
-    for(const el of elements){if(el===active)continue;const r=el.getBoundingClientRect();const dx=r.left+r.width/2-x,dy=r.top+r.height/2-y;const primary=horizontal?dx:dy,cross=Math.abs(horizontal?dy:dx);if((positive?primary:-primary)<4)continue;const aligned=horizontal?Math.min(rect.bottom,r.bottom)-Math.max(rect.top,r.top)>0:Math.min(rect.right,r.right)-Math.max(rect.left,r.left)>0;const score=Math.abs(primary)+(aligned?cross*.3:cross*3+500);if(score<best){best=score;target=el;}}
+    for(const el of elements){if(el===active)continue;const r=rects.get(el)!;const dx=r.left+r.width/2-x,dy=r.top+r.height/2-y;const primary=horizontal?dx:dy,cross=Math.abs(horizontal?dy:dx);if((positive?primary:-primary)<4)continue;const aligned=horizontal?Math.min(rect.bottom,r.bottom)-Math.max(rect.top,r.top)>0:Math.min(rect.right,r.right)-Math.max(rect.left,r.left)>0;const score=Math.abs(primary)+(aligned?cross*.3:cross*3+500);if(score<best){best=score;target=el;}}
+    if(!target&&row&&e.key==='ArrowLeft'&&!dialog)target=document.querySelector<HTMLElement>('.rail .rail-item.active:not([data-view="search"])')||document.querySelector<HTMLElement>('.rail-item[data-view="home"]');
     // 내용에서 왼쪽 메뉴로 들어갈 때는 지금 메뉴 항목으로 간다(유튜브 TV식).
     if(target?.closest('.rail')&&!active.closest('.rail'))target=document.querySelector<HTMLElement>('.rail .rail-item.active:not([data-view="search"])')||document.querySelector<HTMLElement>('.rail-item[data-view="home"]')||target;
-    target?.focus({preventScroll:true});
-    // 위쪽 메뉴로 올라가면 페이지 맨 위(홈 배너)까지 보여 준다.
-    if(target?.closest('.gtv-top'))window.scrollTo({top:0,behavior:'smooth'});else target?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});
-  }document.addEventListener('keydown',handle);return()=>document.removeEventListener('keydown',handle);},[]);
+    if(target)focus(target);
+  }document.addEventListener('keydown',handle);return()=>{document.removeEventListener('keydown',handle);observer.disconnect();};},[]);
 }
 export function validHttps(value:string){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password;}catch{return false;}}
 export const external=(url:string)=>{if(validHttps(url))window.location.assign(url);};
