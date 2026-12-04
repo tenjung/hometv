@@ -99,6 +99,8 @@ export default function App(){
  async function load(){setLoading(true);setCatalogError('');try{const data=await api<{channels:Channel[]}>('/channels');setChannels(data.channels);api<{sources:IptvSource[]}>('/iptv').then(d=>setIptvSources(d.sources)).catch(()=>{});}catch(e){setCatalogError((e as Error).message);}finally{setLoading(false);}}
  useEffect(()=>{api<Session>('/session').then(setSession).catch(e=>setInitialError(e.message));const timer=setInterval(()=>setClock(new Date()),30000);const expired=()=>{setSession({authenticated:true,admin:false});setLayer(null);};window.addEventListener('session-expired',expired);return()=>{clearInterval(timer);window.removeEventListener('session-expired',expired);};},[]);
  useEffect(()=>{if(session?.authenticated)void load();},[session?.authenticated,session?.admin]);
+ // 첫 리모컨 입력이 검색으로 가지 않도록 홈 메뉴에서 시작한다.
+ useEffect(()=>{if(session?.authenticated)document.querySelector<HTMLElement>('.rail-item[data-view="home"]')?.focus({preventScroll:true});},[session?.authenticated]);
  useEffect(()=>{const tick=()=>{if(document.visibilityState==='visible'&&session?.authenticated)void load();};window.addEventListener('focus',tick);document.addEventListener('visibilitychange',tick);return()=>{window.removeEventListener('focus',tick);document.removeEventListener('visibilitychange',tick);};},[session?.authenticated]);
  useEffect(()=>{document.documentElement.classList.toggle('tv-mode',tv);},[tv]);
  useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(''),3500);return()=>clearTimeout(timer);},[toast]);

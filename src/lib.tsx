@@ -20,20 +20,22 @@ export function Dialog({title,onClose,children,wide=false,full=false}:{title:str
 }
 export function useRemoteNavigation(){
   useEffect(()=>{function handle(e:KeyboardEvent){
-    if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)||e.altKey||e.metaKey||e.ctrlKey)return;
+    if(e.defaultPrevented||!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)||e.altKey||e.metaKey||e.ctrlKey)return;
     const active=document.activeElement as HTMLElement;
     if(active?.matches('textarea,select,[contenteditable=true],video,input[type=range],input[type=number]'))return;
     if(active?.matches('input')&&['ArrowLeft','ArrowRight'].includes(e.key))return;
     const scope=document.querySelector('dialog[open]')||document;
-    const elements=Array.from(scope.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]')).filter(el=>el.getClientRects().length>0&&!el.closest('[hidden]'));
+    // 검색은 홈 메뉴에서 위로 한 번 눌렀을 때만 방향키 탐색에 포함한다.
+    const canEnterSearch=active?.matches('.rail-item[data-view="home"]')&&e.key==='ArrowUp';
+    const elements=Array.from(scope.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]')).filter(el=>el.getClientRects().length>0&&!el.closest('[hidden]')&&(!el.matches('.rail-item[data-view="search"]')||canEnterSearch));
     if(!elements.length)return;e.preventDefault();
-    if(!active||!elements.includes(active)){elements[0].focus();return;}
+    if(!active||(!elements.includes(active)&&!active.matches('.rail-item[data-view="search"]'))){(elements.find(el=>el.matches('.rail-item[data-view="home"]'))||elements[0]).focus({preventScroll:true});return;}
     const rect=active.getBoundingClientRect(),x=rect.left+rect.width/2,y=rect.top+rect.height/2;
     const horizontal=e.key==='ArrowLeft'||e.key==='ArrowRight',positive=e.key==='ArrowRight'||e.key==='ArrowDown';
     let target:HTMLElement|null=null,best=Infinity;
     for(const el of elements){if(el===active)continue;const r=el.getBoundingClientRect();const dx=r.left+r.width/2-x,dy=r.top+r.height/2-y;const primary=horizontal?dx:dy,cross=Math.abs(horizontal?dy:dx);if((positive?primary:-primary)<4)continue;const aligned=horizontal?Math.min(rect.bottom,r.bottom)-Math.max(rect.top,r.top)>0:Math.min(rect.right,r.right)-Math.max(rect.left,r.left)>0;const score=Math.abs(primary)+(aligned?cross*.3:cross*3+500);if(score<best){best=score;target=el;}}
     // 내용에서 왼쪽 메뉴로 들어갈 때는 지금 메뉴 항목으로 간다(유튜브 TV식).
-    if(target?.closest('.rail')&&!active.closest('.rail'))target=document.querySelector<HTMLElement>('.rail .rail-item.active')||target;
+    if(target?.closest('.rail')&&!active.closest('.rail'))target=document.querySelector<HTMLElement>('.rail .rail-item.active:not([data-view="search"])')||document.querySelector<HTMLElement>('.rail-item[data-view="home"]')||target;
     target?.focus({preventScroll:true});
     // 위쪽 메뉴로 올라가면 페이지 맨 위(홈 배너)까지 보여 준다.
     if(target?.closest('.gtv-top'))window.scrollTo({top:0,behavior:'smooth'});else target?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});

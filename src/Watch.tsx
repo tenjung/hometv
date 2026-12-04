@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
 import {AlertCircle,ChevronDown,ChevronUp,ExternalLink,Flag,Heart,LoaderCircle,Maximize,Pause,Play,Radio,RotateCcw,SkipBack,SkipForward,Volume2,VolumeX,X} from 'lucide-react';
 import QRCode from 'qrcode';
-import {api,external,playBadge,validHttps} from './lib';
+import {api,external,playBadge,validHttps,useStored} from './lib';
+import {nextDramaUrl,savedDramaUrl} from '../shared/drama-links.mjs';
 import type {Channel} from './types';
 import {resolvePlayback,getOfficialChannel} from '../shared/playback.mjs';
 import {mediaRemoteAction,playerRemoteAction} from '../shared/remote.mjs';
@@ -18,6 +19,10 @@ export function Watch({channel:c,related=[],listTitle='',onSwitch,favorite,onFav
  const [playing,setPlaying]=useState(false),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[time,setTime]=useState(0),[duration,setDuration]=useState(0),[muted,setMuted]=useState(false),[qr,setQr]=useState(''),[reporting,setReporting]=useState(false),[retry,setRetry]=useState(0);
  const [panel,setPanel]=useState<Panel>(null),[hud,setHud]=useState(true),[pick,setPick]=useState(0);
  const official=getOfficialChannel(c),isIptv=c.kind==='iptv',broadcast=c.kind==='sbs-live'||c.kind==='kbs-live'||isIptv,isExternal=c.kind==='external';
+ const [directoryUrls,setDirectoryUrls]=useStored<Record<string,string>>('hometv-drama-urls',{});
+ const siteUrl=isExternal?savedDramaUrl(c.url,directoryUrls?.[c.id]):c.url;
+ const nextSiteUrl=isExternal?nextDramaUrl(siteUrl):null;
+ const originalUrl=isExternal&&nextSiteUrl?siteUrl:c.originalUrl;
  const isLive=(c.kind==='hls'||broadcast)&&c.category==='live';
  const isRadio=official?.group==='radio';
  const [previewRemaining,setPreviewRemaining]=useState<number|null>(null);
@@ -50,7 +55,7 @@ export function Watch({channel:c,related=[],listTitle='',onSwitch,favorite,onFav
  useEffect(()=>{if(panel!=='channels')return;const el=stripRef.current?.querySelectorAll<HTMLButtonElement>('.strip-card')[pick];el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'});},[panel,pick]);
  useEffect(()=>{if(panel==='info')player.current?.querySelector<HTMLButtonElement>('.info-actions button')?.focus();else if(!panel)(player.current?.querySelector<HTMLButtonElement>('.player-external .primary')||player.current)?.focus({preventScroll:true});},[panel]);
 
- useEffect(()=>{let alive=true;QRCode.toDataURL(c.originalUrl,{width:240,margin:2,color:{dark:'#15171c',light:'#ffffff'},errorCorrectionLevel:'M'}).then(data=>{if(alive)setQr(data);}).catch(()=>{});return()=>{alive=false;};},[c.originalUrl]);
+ useEffect(()=>{let alive=true;QRCode.toDataURL(originalUrl,{width:240,margin:2,color:{dark:'#15171c',light:'#ffffff'},errorCorrectionLevel:'M'}).then(data=>{if(alive)setQr(data);}).catch(()=>{});return()=>{alive=false;};},[originalUrl]);
 
  // 재생: 공식 채널은 연결할 때마다 새 주소를 받는다. 썸네일을 고른 동작이 곧 재생 요청이므로 바로 자동 재생한다.
  useEffect(()=>{
@@ -93,6 +98,7 @@ export function Watch({channel:c,related=[],listTitle='',onSwitch,favorite,onFav
  function seek(delta:number){const v=video.current;if(v&&Number.isFinite(v.duration))v.currentTime=Math.max(0,Math.min(v.duration,v.currentTime+delta));}
  function step(delta:number){if(!hasList)return;const next=related[(index+delta+related.length)%related.length];if(next&&next.id!==c.id)onSwitch!(next.id);}
  function open(url:string){if(validHttps(url)){onVisit();external(url);}}
+ function nextSite(){if(nextSiteUrl){setDirectoryUrls(previous=>({...previous,[c.id]:nextSiteUrl}));open(nextSiteUrl);}}
  async function report(reason:string){setReporting(true);try{await api('/reports',{method:'POST',body:JSON.stringify({channelId:c.id,reason})});onToast('접속 문제를 관리자에게 기록했어요.');}catch(e){onToast((e as Error).message);}finally{setReporting(false);}}
 
  // 리모컨: 문서 캡처 단계에서 받아 홈 화면의 방향키 이동보다 먼저 처리한다.
@@ -118,7 +124,12 @@ export function Watch({channel:c,related=[],listTitle='',onSwitch,favorite,onFav
   // 패널이 없을 때: 화면의 버튼(마우스 조작용)에 초점이 있어도 리모컨 동작을 우선한다.
   const action=playerRemoteAction(e);if(!action)return;
   // 외부 사이트 항목: 확인 키는 초점 위치와 상관없이 원본 사이트를 연다.
-  if(action==='toggle'&&isExternal){e.preventDefault();e.stopPropagation();open(c.url);return;}
+  if(isExternal&&nextSiteUrl){
+   const buttons=Array.from(player.current?.querySelectorAll<HTMLButtonElement>('.player-external button')||[]);
+   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();e.stopPropagation();const at=buttons.indexOf(document.activeElement as HTMLButtonElement);buttons[Math.max(0,Math.min(buttons.length-1,at+(e.key==='ArrowRight'?1:-1)))]?.focus();return;}
+   if(action==='toggle'&&buttons.includes(document.activeElement as HTMLButtonElement)){e.preventDefault();e.stopPropagation();(document.activeElement as HTMLButtonElement).click();return;}
+  }
+  if(action==='toggle'&&isExternal){e.preventDefault();e.stopPropagation();open(siteUrl);return;}
   if(action==='toggle'&&document.activeElement instanceof HTMLButtonElement&&document.activeElement.closest('.player-controls'))return;
   e.preventDefault();e.stopPropagation();
   if(action==='toggle'){void play();poke();}
@@ -134,7 +145,7 @@ export function Watch({channel:c,related=[],listTitle='',onSwitch,favorite,onFav
  const badge=playBadge(c);
  const showHud=hud&&!panel;
  return <div className={'player'+(showHud?' hud-on':'')+(panel?' panel-on':'')} ref={player} tabIndex={-1} onMouseMove={()=>{if(!panel)poke();}} aria-label={`${c.title} 재생 화면. 위 버튼 방송 정보, 아래 버튼 채널 목록${isLive&&hasList?', 좌우 버튼 채널 이동':''}`}>
-  {isExternal?<div className={'player-external art-'+c.art}><div className="external-orb"/><span className="eyebrow">{official?.broadcaster||'ON AIR'}</span><h2>{c.title}</h2><p>{c.subtitle}</p><button className="primary" autoFocus onClick={()=>open(c.url)}><ExternalLink size={20}/>사이트에서 시청하기</button><span className="external-hint">원본 사이트로 이동합니다 · 뒤로 버튼으로 돌아올 수 있어요</span></div>
+  {isExternal?<div className={'player-external art-'+c.art}><div className="external-orb"/><span className="eyebrow">{official?.broadcaster||'ON AIR'}</span><h2>{c.title}</h2><p>{c.subtitle}</p><button className="primary" autoFocus onClick={()=>open(siteUrl)}><ExternalLink size={20}/>사이트에서 시청하기</button>{nextSiteUrl&&<><span className="external-hint" aria-live="polite">현재 주소: {new URL(siteUrl).hostname}</span><button className="secondary" onClick={nextSite}><RotateCcw size={17}/>안 열리면 다음 번호 ({new URL(nextSiteUrl).hostname})</button></>}<span className="external-hint">원본 사이트로 이동합니다 · 뒤로 버튼으로 돌아올 수 있어요</span></div>
   :<>
    <video ref={video} playsInline preload="auto" aria-label={c.title} onClick={()=>{if(panel)closePanel();else{void play();poke();}}} onDoubleClick={fullscreen}/>
    {isRadio&&<div className="radio-visual"><Radio size={56}/><span className="eyebrow">{official?.broadcaster||''} LIVE RADIO</span><h2>{c.title}</h2><p>{playing?'지금, 함께 듣고 있어요':'방송을 연결하고 있어요'}</p></div>}
@@ -164,7 +175,7 @@ export function Watch({channel:c,related=[],listTitle='',onSwitch,favorite,onFav
   <div className="player-hints" aria-hidden={!showHud}>
    <button onClick={()=>openPanel('info')} tabIndex={-1}><ChevronUp size={18}/>방송 정보</button>
    {hasList&&<button onClick={()=>openPanel('channels')} tabIndex={-1}><ChevronDown size={18}/>채널 목록</button>}
-   {hasList&&(isLive||isExternal)&&<span><kbd>◀ ▶</kbd> 채널 이동</span>}
+   {hasList&&(isLive||isExternal)&&<span><kbd>◀ ▶</kbd> {nextSiteUrl?'주소 버튼 선택':'채널 이동'}</span>}
    {!isLive&&!isExternal&&<span><kbd>◀ ▶</kbd> 10초 이동</span>}
    <span><kbd>확인</kbd> {isExternal?'사이트 열기':'재생 · 일시정지'}</span>
    <span><kbd>뒤로</kbd> {panel?'닫기':'목록으로'}</span>
@@ -175,7 +186,8 @@ export function Watch({channel:c,related=[],listTitle='',onSwitch,favorite,onFav
    <div className="info-copy"><span className="osd-group">{listTitle}</span><h2>{c.title}</h2>{c.subtitle&&<p className="info-sub">{c.subtitle}</p>}{show.now?<div className="info-epg"><div className="epg-now"><span className="epg-label">지금</span><strong>{show.now.t}</strong><span>{hhmm(show.now.s)}–{hhmm(show.now.e)} · {Math.max(0,Math.round((show.now.e-now)/60000))}분 남음</span><span className="program-bar"><span style={{width:`${Math.round(show.progress*100)}%`}}/></span>{show.now.d&&<p>{show.now.d}</p>}</div>{show.next&&<div className="epg-next"><span className="epg-label">다음</span><strong>{show.next.t}</strong><span>{hhmm(show.next.s)}부터</span></div>}</div>:<p>{c.description}</p>}
     <div className="info-actions">
      <button className={'secondary'+(favorite?' on':'')} onClick={onFavorite} aria-pressed={favorite}><Heart size={17} fill={favorite?'currentColor':'none'}/>{favorite?'즐겨찾기 해제':'즐겨찾기'}</button>
-     <button className="secondary" onClick={()=>open(c.originalUrl)}><ExternalLink size={17}/>원본 사이트</button>
+     <button className="secondary" onClick={()=>open(originalUrl)}><ExternalLink size={17}/>원본 사이트</button>
+     {nextSiteUrl&&<button className="secondary" onClick={nextSite}><RotateCcw size={17}/>안 열리면 다음 번호 ({new URL(nextSiteUrl).hostname})</button>}
      {c.alternatives.map((a,i)=><button key={i} className="secondary" onClick={()=>open(a.url)}><ExternalLink size={17}/>{a.title}</button>)}
      <button className="secondary" disabled={reporting} onClick={()=>report('playback')}><Flag size={17}/>재생 안 됨 신고</button>
      <button className="secondary" onClick={leave}><X size={17}/>목록으로</button>
