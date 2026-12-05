@@ -372,8 +372,11 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame() && isHome(request.getUrl().toString())) {
-                    showHomeError(String.valueOf(error.getDescription()));
+                if (!request.isForMainFrame()) return;
+                String failedUrl = request.getUrl().toString();
+                if (isHome(failedUrl)) showHomeError(String.valueOf(error.getDescription()));
+                else if (error.getErrorCode() != ERROR_UNSUPPORTED_SCHEME) {
+                    showPageError(failedUrl, error.getErrorCode(), String.valueOf(error.getDescription()));
                 }
             }
         });
@@ -577,6 +580,43 @@ public class MainActivity extends Activity {
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
             dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus());
         }
+        dialog.show();
+    }
+
+    // 외부 사이트가 열리지 않으면 WebView 기본 오류 화면(안드로이드 그림) 위에 이유와 다음 행동을 안내한다.
+    private AlertDialog pageErrorDialog;
+
+    private void showPageError(String url, int code, String detail) {
+        if (isFinishing()) return;
+        if (pageErrorDialog != null && pageErrorDialog.isShowing()) pageErrorDialog.dismiss();
+        String reason;
+        switch (code) {
+            case WebViewClient.ERROR_HOST_LOOKUP:
+                reason = "사이트 주소를 찾지 못했어요. 주소가 바뀌었거나 사라진 사이트일 수 있어요.";
+                break;
+            case WebViewClient.ERROR_TIMEOUT:
+                reason = "사이트가 응답하지 않아요. 잠시 후 다시 시도해 주세요.";
+                break;
+            case WebViewClient.ERROR_FAILED_SSL_HANDSHAKE:
+            case WebViewClient.ERROR_CONNECT:
+            case WebViewClient.ERROR_IO:
+            case WebViewClient.ERROR_UNKNOWN:
+                reason = "사이트와 연결이 끊겼어요. 인터넷 회선(통신사)에서 접속이 막힌 사이트이거나 사이트 서버에 문제가 있을 수 있어요. "
+                        + "PC에서는 열리는데 TV·폰에서만 안 되면 대부분 통신사 차단이라 앱에서 고칠 수 없어요.";
+                break;
+            default:
+                reason = "사이트를 열지 못했어요. 인터넷 연결을 확인하거나 잠시 후 다시 시도해 주세요.";
+        }
+        String host = Uri.parse(url).getHost();
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle((host != null ? host : "이 사이트") + "에 연결할 수 없어요")
+                .setMessage(reason + "\n\n오류: " + detail)
+                .setPositiveButton("다시 시도", (d, w) -> web.reload())
+                .setNegativeButton("집TV 홈", (d, w) -> goHome());
+        if (web.canGoBack()) b.setNeutralButton("뒤로", (d, w) -> { web.goBack(); web.requestFocus(); });
+        AlertDialog dialog = b.create();
+        if (tv) dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus());
+        pageErrorDialog = dialog;
         dialog.show();
     }
 
