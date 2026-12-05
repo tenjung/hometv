@@ -46,6 +46,8 @@ import android.widget.Toast;
 
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
+import androidx.webkit.ProxyConfig;
+import androidx.webkit.ProxyController;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -65,6 +67,9 @@ public class MainActivity extends Activity {
     private static final String KEY_DESKTOP = "desktop_mode";
     private static final String KEY_AUTOFS = "auto_fullscreen";
     private static final String KEY_ADBLOCK = "adblock";
+    private static final String KEY_TLS_SPLIT = "tls_split_test";
+    private TlsSplitProxy tlsSplitProxy;
+    private boolean proxyChanging;
     /** 집TV 운영 주소(Vercel). 집 밖·PC가 꺼져 있어도 접속된다. */
     private static final String DEFAULT_HOME = "https://hometv-kappa.vercel.app/";
     /** 예전 기본값(집 PC 서버). 이 값으로 저장된 기기는 운영 주소로 옮긴다. */
@@ -137,11 +142,13 @@ public class MainActivity extends Activity {
             home = DEFAULT_HOME;
             prefs.edit().putString(KEY_HOME, home).apply();
         }
-        if (savedInstanceState != null) {
-            web.restoreState(savedInstanceState);
-        } else {
-            web.loadUrl(home);
-        }
+        final String initialHome = home;
+        Runnable loadInitialPage = () -> {
+            if (savedInstanceState == null || web.restoreState(savedInstanceState) == null)
+                web.loadUrl(initialHome);
+        };
+        if (prefs.getBoolean(KEY_TLS_SPLIT, false)) applyTlsSplit(true, loadInitialPage);
+        else loadInitialPage.run();
         web.requestFocus();
 
         updater = new Updater(this);
@@ -602,7 +609,7 @@ public class MainActivity extends Activity {
             case WebViewClient.ERROR_IO:
             case WebViewClient.ERROR_UNKNOWN:
                 reason = "사이트와 연결이 끊겼어요. 인터넷 회선(통신사)에서 접속이 막힌 사이트이거나 사이트 서버에 문제가 있을 수 있어요. "
-                        + "PC에서는 열리는데 TV·폰에서만 안 되면 대부분 통신사 차단이라 앱에서 고칠 수 없어요.";
+                        + "이 오류만으로 원인을 확정할 수는 없어요. 메뉴의 TLS 분할 시험을 켜거나 꺼서 비교할 수 있어요.";
                 break;
             default:
                 reason = "사이트를 열지 못했어요. 인터넷 연결을 확인하거나 잠시 후 다시 시도해 주세요.";
@@ -699,6 +706,74 @@ public class MainActivity extends Activity {
 
     // ---------- 메뉴 ----------
 
+    private void toggleTlsSplit() {
+        if (proxyChanging) return;
+        if (tlsSplitProxy != null) { applyTlsSplit(false, web::reload); return; }
+        new AlertDialog.Builder(this)
+                .setTitle("VPN 없이 TLS 분할 시험")
+                .setMessage("HTTPS 연결의 첫 요청을 나눠 보내 일부 연결 차단 환경에서 접속을 시험해요. "
+                        + "사이트 이름·DNS·IP를 숨기는 기능은 아니에요. HTTP 연결에는 적용되지 않아요. "
+                        + "시스템 프록시 설정을 대신하므로 기존 프록시가 필요하면 켜지 마세요. "
+                        + "재생이나 접속이 불안정하면 메뉴에서 다시 꺼 주세요.")
+                .setPositiveButton("켜고 새로고침", (d, w) -> applyTlsSplit(true, web::reload))
+                .setNegativeButton("취소", null).show();
+    }
+
+    private void applyTlsSplit(boolean enabled, Runnable after) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            prefs.edit().putBoolean(KEY_TLS_SPLIT, false).apply();
+            Toast.makeText(this, "이 WebView는 TLS 분할 시험을 지원하지 않아요. WebView 업데이트를 확인해 주세요.", Toast.LENGTH_LONG).show();
+            after.run();
+            return;
+        }
+        proxyChanging = true;
+        web.stopLoading();
+        try {
+            if (enabled) {
+                tlsSplitProxy = new TlsSplitProxy();
+                ProxyConfig config = new ProxyConfig.Builder()
+                        .addProxyRule("http://127.0.0.1:" + tlsSplitProxy.port(), ProxyConfig.MATCH_HTTPS)
+                        .addDirect(ProxyConfig.MATCH_HTTP).build();
+                ProxyController.getInstance().setProxyOverride(config, this::runOnUiThread, () -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    proxyChanging = false;
+                    prefs.edit().putBoolean(KEY_TLS_SPLIT, true).apply();
+                    after.run();
+                });
+            } else {
+                ProxyController.getInstance().clearProxyOverride(this::runOnUiThread, () -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (tlsSplitProxy != null) tlsSplitProxy.close();
+                    tlsSplitProxy = null;
+                    proxyChanging = false;
+                    prefs.edit().putBoolean(KEY_TLS_SPLIT, false).apply();
+                    after.run();
+                });
+            }
+        } catch (java.io.IOException | RuntimeException failure) {
+            proxyChanging = false;
+            Toast.makeText(this, "TLS 분할 설정을 적용하지 못했어요. 기존 연결 설정으로 복구해요.", Toast.LENGTH_LONG).show();
+            if (!enabled) {
+                // Keep the working relay alive if clearing the override failed.
+                after.run();
+                return;
+            }
+            if (tlsSplitProxy != null) tlsSplitProxy.close();
+            tlsSplitProxy = null;
+            prefs.edit().putBoolean(KEY_TLS_SPLIT, false).apply();
+            try {
+                proxyChanging = true;
+                ProxyController.getInstance().clearProxyOverride(this::runOnUiThread, () -> {
+                    proxyChanging = false;
+                    if (!isFinishing() && !isDestroyed()) after.run();
+                });
+            } catch (RuntimeException recoveryFailed) {
+                proxyChanging = false;
+                Toast.makeText(this, "연결 설정을 복구하지 못했어요. 앱을 완전히 종료한 뒤 다시 열어 주세요.", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
     private void showMenu() {
         boolean desktop = prefs.getBoolean(KEY_DESKTOP, false);
         String[] items = {
@@ -709,7 +784,8 @@ public class MainActivity extends Activity {
                 desktop ? "모바일 버전으로 보기" : "PC 버전으로 보기",
                 "집TV 홈 주소 변경",
                 "업데이트 확인 (현재 " + BuildConfig.VERSION_NAME + ")",
-                "앱 종료"
+                "앱 종료",
+                "TLS 분할 시험: " + (proxyChanging ? "적용 중" : tlsSplitProxy != null ? "켬" : "끔") + " → 바꾸기"
         };
         new AlertDialog.Builder(this)
                 .setTitle("집TV 브라우저")
@@ -738,6 +814,7 @@ public class MainActivity extends Activity {
                         web.reload();
                     } else if (which == 5) showHomeDialog(false);
                     else if (which == 6) updater.check(true);
+                    else if (which == 8) toggleTlsSplit();
                     else finish();
                 })
                 .setNegativeButton("닫기", null)
@@ -1229,6 +1306,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (tlsSplitProxy != null) tlsSplitProxy.close();
         web.destroy();
         super.onDestroy();
     }
