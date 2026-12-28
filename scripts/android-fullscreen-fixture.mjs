@@ -12,7 +12,8 @@ const videoPage='<!doctype html><meta name="viewport" content="width=device-widt
 const sample={id:'fixture-video',title:'Silent test',subtitle:'',description:'',url:'http://127.0.0.1:8765/silent.mp4',originalUrl:'http://127.0.0.1:8765/silent.mp4',kind:'mp4',category:'live',art:'sample',badge:'',verified:false,visible:true,order:1,alternatives:[],revision:1};
 http.createServer((req,res)=>{
  const path=new URL(req.url,'http://localhost').pathname;
- if(path==='/video.html'){res.setHeader('Content-Type','text/html');res.end(videoPage);}
+ if(path==='/gesture.html'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0;background:#123}video{width:100vw;height:70vh;display:block}button{position:absolute;left:5vw;top:82vh;width:200px;height:50px}</style><video src="/silent.mp4" autoplay loop playsinline></video><button onclick="buttonClicks++">Test button</button><script>window.clicks=0;window.buttonClicks=0;var video=document.querySelector("video");video.onclick=function(){clicks++;if(video.paused)video.play();else video.pause();}</script>');}
+ else if(path==='/video.html'){res.setHeader('Content-Type','text/html');res.end(videoPage);}
  else if(path==='/iframe.html'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><style>body{margin:0}iframe{width:100vw;height:85vh;border:0}</style><iframe src="http://localhost:8765/video.html"></iframe>');}
  else if(path==='/silent.mp4'){res.setHeader('Content-Type','video/mp4');res.end(video);}
  else if(path.startsWith('/api/')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(path==='/api/session'?{authenticated:true,admin:false}:path==='/api/channels'?{channels:[sample]}:{sources:menuFixture?sources:[]}));}

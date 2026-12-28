@@ -5,6 +5,12 @@
   if (window.__homeTvFs) return;
   var saved = [];
   var target = null;
+  var tokens = new WeakMap(), tokenCount = 0;
+  var tokenPrefix = Date.now().toString(36) + Math.random().toString(36).slice(2) + ':';
+  function token(el) {
+    if (!tokens.has(el)) tokens.set(el, tokenPrefix + (++tokenCount));
+    return tokens.get(el);
+  }
 
   function area(el) {
     var r = el.getBoundingClientRect();
@@ -84,7 +90,7 @@
   }
 
   // 커서 아래(또는 자동 이동으로 선택한) 플레이어만 확대한다.
-  function onAt(x, y, focused) {
+  function playerAt(x, y, focused, allowPaused) {
     var el = focused && window.__tvnav ? window.__tvnav.current() : document.elementFromPoint(x * innerWidth, y * innerHeight);
     var px = x * innerWidth, py = y * innerHeight;
     if (focused && el) { var r = el.getBoundingClientRect(); px = r.left + r.width / 2; py = r.top + r.height / 2; }
@@ -93,12 +99,23 @@
       for (var i = 0; i < list.length; i++) {
         var v = list[i], rect = v.getBoundingClientRect();
         if (px < rect.left || px > rect.right || py < rect.top || py > rect.bottom || !area(v)) continue;
-        if (v.tagName === 'VIDEO' && (v.paused || v.ended)) continue;
-        return on(v);
+        if (!allowPaused && v.tagName === 'VIDEO' && (v.paused || v.ended)) continue;
+        return v;
       }
     }
-    return 'none';
+    return null;
   }
 
-  window.__homeTvFs = { on: on, onAt: onAt, off: off, active: function () { return !!target; } };
+  function probeAt(x, y, focused) {
+    var el = playerAt(x, y, focused, true);
+    return el ? token(el) : 'none';
+  }
+  function onAt(x, y, focused, allowPaused, expected) {
+    var el = playerAt(x, y, focused, allowPaused);
+    if (!el || (expected && token(el) !== expected)) return 'none';
+    return on(el);
+  }
+  function offIf(expected) { return target && token(target) === expected ? off() : 'none'; }
+
+  window.__homeTvFs = { on: on, onAt: onAt, probeAt: probeAt, offIf: offIf, off: off, active: function () { return !!target; } };
 })();

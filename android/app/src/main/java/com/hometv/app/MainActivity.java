@@ -117,11 +117,32 @@ public class MainActivity extends Activity {
     private int confirmNav;
     private boolean confirmHeld;
     private String confirmUrl;
+    private CursorTap pendingCursorTap, confirmDoubleTap;
+    private float confirmX, confirmY;
+    private final class CursorTap {
+        final float x, y;
+        final int width, height, generation;
+        final String url;
+        final long releasedAt;
+        boolean probed, secondDown, expanding;
+        String target;
+        CursorTap second;
+        final Runnable click;
+        CursorTap(float x, float y) {
+            this.x = x; this.y = y;
+            width = web.getWidth(); height = web.getHeight();
+            generation = pageGeneration;
+            url = String.valueOf(web.getUrl());
+            releasedAt = SystemClock.uptimeMillis();
+            click = () -> finishCursorTap(this);
+        }
+    }
     private final Runnable confirmLongPress = this::expandConfirmedPlayer;
 
     private void expandConfirmedPlayer() {
         if (confirmKey == -1 || customView != null || pseudoFs || !web.hasFocus()
                 || !String.valueOf(web.getUrl()).equals(confirmUrl)) return;
+        clearCursorTap();
         confirmHeld = true;
         String call = "window.__homeTvFs.onAt(" + (cx / Math.max(1, web.getWidth())) + ","
                 + (cy / Math.max(1, web.getHeight())) + "," + (confirmNav == NAV_FOCUS) + ")";
@@ -893,6 +914,7 @@ public class MainActivity extends Activity {
     }
 
     private void setNav(int mode) {
+        clearCursorTap();
         stopCursorMotion();
         nav = mode;
         cursorFromFocus = false;
@@ -1054,6 +1076,7 @@ public class MainActivity extends Activity {
             cursorMotion.keyUp(direction, now);
         } else if (event.getAction() == KeyEvent.ACTION_DOWN && cursorCanMove()) {
             if (event.getRepeatCount() > 0 && !cursorMotion.isHeld(direction)) return;
+            flushCursorTap();
             if (confirmKey != -1 || touchActive) cancelRemoteInput();
             boolean fresh = cursorMotion.keyDown(direction, event.getRepeatCount() > 0, now);
             // A small immediate nudge keeps short taps precise and responsive.
@@ -1095,12 +1118,103 @@ public class MainActivity extends Activity {
     }
 
     private void cancelRemoteInput() {
+        clearCursorTap();
         stopCursorMotion();
         ui.removeCallbacks(confirmLongPress);
         if (confirmKey != -1) swallowUp = confirmKey;
         confirmKey = -1;
         confirmHeld = false;
         if (touchActive) touch(MotionEvent.ACTION_CANCEL);
+    }
+
+    private boolean validCursorTap(CursorTap tap) {
+        return tap.generation == pageGeneration && tap.url.equals(String.valueOf(web.getUrl()))
+                && nav == NAV_CURSOR && web.hasFocus() && hasWindowFocus() && customView == null && !pseudoFs
+                && tap.width == web.getWidth() && tap.height == web.getHeight();
+    }
+
+    private void clearCursorTap() {
+        if (pendingCursorTap != null) ui.removeCallbacks(pendingCursorTap.click);
+        pendingCursorTap = null;
+        confirmDoubleTap = null;
+    }
+
+    private void clickCursorTap(CursorTap tap) {
+        if (!validCursorTap(tap)) return;
+        float previousX = cx, previousY = cy;
+        cx = tap.x; cy = tap.y;
+        touch(MotionEvent.ACTION_DOWN); touch(MotionEvent.ACTION_UP);
+        cx = previousX; cy = previousY;
+    }
+
+    private void finishCursorTap(CursorTap tap) {
+        if (pendingCursorTap != tap) return;
+        clearCursorTap();
+        clickCursorTap(tap);
+    }
+
+    private void flushCursorTap() {
+        CursorTap tap = pendingCursorTap;
+        if (tap == null) return;
+        clearCursorTap();
+        if (!tap.expanding) {
+            clickCursorTap(tap);
+            if (tap.second != null) clickCursorTap(tap.second);
+        }
+    }
+
+    private void prepareCursorDoubleTap() {
+        CursorTap first = pendingCursorTap;
+        confirmDoubleTap = null;
+        if (first == null) return;
+        float slop = ViewConfiguration.get(this).getScaledDoubleTapSlop();
+        float dx = cx - first.x, dy = cy - first.y;
+        if (validCursorTap(first) && !first.expanding
+                && SystemClock.uptimeMillis() - first.releasedAt <= ViewConfiguration.getDoubleTapTimeout()
+                && dx * dx + dy * dy <= slop * slop) {
+            first.secondDown = true;
+            confirmDoubleTap = first;
+            ui.removeCallbacks(first.click);
+        } else flushCursorTap();
+    }
+
+    private void expandCursorDoubleTap(CursorTap first) {
+        if (pendingCursorTap != first) return;
+        if (!validCursorTap(first)) { clearCursorTap(); return; }
+        first.expanding = true;
+        ui.removeCallbacks(first.click);
+        CursorTap second = first.second;
+        String call = "window.__homeTvFs.onAt(" + (second.x / Math.max(1, second.width)) + ","
+                + (second.y / Math.max(1, second.height)) + ",false,true," + JSONObject.quote(first.target) + ")";
+        enterPseudoFs(first.url, call, first);
+    }
+
+    private void handleCursorTap() {
+        CursorTap second = new CursorTap(confirmX, confirmY);
+        CursorTap first = confirmDoubleTap;
+        confirmDoubleTap = null;
+        if (first != null && pendingCursorTap == first && first.secondDown && validCursorTap(first)) {
+            first.second = second;
+            if (first.probed) expandCursorDoubleTap(first);
+            return;
+        }
+        flushCursorTap();
+        if (!validCursorTap(second)) return;
+        if (fsScript.isEmpty()) { clickCursorTap(second); return; }
+        pendingCursorTap = second;
+        String call = fsScript + ";window.__homeTvFs.probeAt(" + (second.x / Math.max(1, second.width))
+                + "," + (second.y / Math.max(1, second.height)) + ",false)";
+        web.evaluateJavascript(call, result -> {
+            if (pendingCursorTap != second) return;
+            if (!validCursorTap(second)) { clearCursorTap(); return; }
+            String id = result == null ? "none" : result.replace("\"", "");
+            second.probed = true;
+            if (id.equals("none") || id.equals("null")) { flushCursorTap(); return; }
+            second.target = id;
+            if (second.second != null) expandCursorDoubleTap(second);
+            else if (!second.secondDown) ui.postDelayed(second.click,
+                    Math.max(0, second.releasedAt + ViewConfiguration.getDoubleTapTimeout() - SystemClock.uptimeMillis()));
+        });
     }
 
     private void touch(int action) {
@@ -1133,6 +1247,7 @@ public class MainActivity extends Activity {
         // 막대·커서가 숨어 있을 때 첫 방향키·확인은 "보이기"만 한다(바로 일시정지·클릭되지 않게). 뗄 때 신호도 같이 삼킨다.
         if (keyDown && e.getRepeatCount() == 0 && isRevealKey(k)
                 && (barsHidden || ((chromeAutoHidden || externalFullscreen()) && cursorOn && cursor.getAlpha() == 0f))) {
+            clearCursorTap();
             lastKeyAt = SystemClock.uptimeMillis();
             if (barsHidden) setBars(false);
             cursor.setAlpha(1f);
@@ -1166,7 +1281,7 @@ public class MainActivity extends Activity {
             if (e.getAction() == KeyEvent.ACTION_UP) onBackPressed();
             return true;
         }
-        // 외부 사이트의 확인: 짧은 클릭은 뗄 때, 길게 누르기는 플레이어 확대.
+        // 외부 사이트 확인: 영상 위 한 번 클릭은 더블탭 판정 후 전달, 두 번/길게 누르기는 확대.
         boolean centerKey = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER;
         if (confirmKey == k) {
             if (e.getAction() == KeyEvent.ACTION_UP) {
@@ -1176,15 +1291,20 @@ public class MainActivity extends Activity {
                 confirmKey = -1;
                 if (click) {
                     if (confirmNav == NAV_FOCUS) navKey("enter");
-                    else { touch(MotionEvent.ACTION_DOWN); touch(MotionEvent.ACTION_UP); }
-                }
+                    else handleCursorTap();
+                } else clearCursorTap();
             }
             return true;
         }
-        if (centerKey && keyDown && e.getRepeatCount() == 0) stopCursorMotion();
+        if (centerKey && keyDown && e.getRepeatCount() == 0) {
+            stopCursorMotion();
+            if (pendingCursorTap != null && pendingCursorTap.expanding) { swallowUp = k; return true; }
+        }
         if (centerKey && keyDown && e.getRepeatCount() == 0 && tv && !typing
                 && customView == null && !pseudoFs && web.hasFocus()
                 && (nav == NAV_CURSOR || nav == NAV_FOCUS) && !isHome(String.valueOf(web.getUrl()))) {
+            if (nav == NAV_CURSOR) prepareCursorDoubleTap();
+            confirmX = cx; confirmY = cy;
             confirmKey = k;
             confirmNav = nav;
             confirmUrl = String.valueOf(web.getUrl());
@@ -1332,7 +1452,7 @@ public class MainActivity extends Activity {
         if (customView != null) return;
         playingTicks = playing ? playingTicks + 1 : 0;
         // 1~2초 이상 계속 재생되면 자동 전체화면(같은 페이지에서 뒤로로 빠져나온 뒤에는 다시 하지 않는다).
-        if (playingTicks >= 2 && confirmKey == -1 && !pseudoFs && tv && prefs.getBoolean(KEY_AUTOFS, true) && !fsScript.isEmpty()
+        if (playingTicks >= 2 && confirmKey == -1 && pendingCursorTap == null && !pseudoFs && tv && prefs.getBoolean(KEY_AUTOFS, true) && !fsScript.isEmpty()
                 && !url.equals(fsDoneUrl) && SystemClock.uptimeMillis() > fsRetryAt && !address.hasFocus()) {
             enterPseudoFs(url);
         }
@@ -1432,12 +1552,24 @@ public class MainActivity extends Activity {
     }
 
     private void enterPseudoFs(String url, String call) {
+        enterPseudoFs(url, call, null);
+    }
+
+    private void enterPseudoFs(String url, String call, CursorTap tap) {
         if (!tv || isHome(url) || customView != null || pseudoFs) return;
         int generation = pageGeneration;
         fsRetryAt = SystemClock.uptimeMillis() + 5000;
         web.evaluateJavascript("window.__homeTvStrict=" + barsInAllFrames + ";" + fsScript + ";" + call, result -> {
             String r = result == null ? "" : result.replace("\"", "");
-            if (!r.equals("on") || generation != pageGeneration || !url.equals(String.valueOf(web.getUrl()))) return;
+            if (tap != null && (pendingCursorTap != tap || !validCursorTap(tap))) {
+                if (pendingCursorTap == tap) clearCursorTap();
+                if (r.equals("on") && !pseudoFs) web.evaluateJavascript("window.__homeTvFs&&window.__homeTvFs.offIf(" + JSONObject.quote(tap.target) + ")", null);
+                return;
+            }
+            if (!r.equals("on") || generation != pageGeneration || !url.equals(String.valueOf(web.getUrl()))) {
+                if (tap != null && pendingCursorTap == tap) clearCursorTap();
+                return;
+            }
             pseudoFs = true;
             fsDoneUrl = url;
             navBeforeFs = nav;

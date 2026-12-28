@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 
 /** Runs against local silent-video fixtures; no production catalog or device preferences are changed. */
 public class FullscreenInstrumentation extends Instrumentation {
-    private boolean menuBenchmark, assertMenu, cursorBenchmark, cursorChecks;
+    private boolean menuBenchmark, assertMenu, cursorBenchmark, cursorChecks, doubleConfirmChecks;
     MainActivity activity;
     android.content.SharedPreferences preferences;
     String previousHome;
@@ -99,7 +99,7 @@ public class FullscreenInstrumentation extends Instrumentation {
         check(stopped==(Float)get("cx")&&(Integer)get("confirmKey")==KeyEvent.KEYCODE_DPAD_CENTER,"confirm freezes position and stale direction repeats preserve the click");
         final float[] click={-1,-1};final int[] ups={0};
         main(()->web.setOnTouchListener((v,e)->{click[0]=e.getX();click[1]=e.getY();if(e.getAction()==MotionEvent.ACTION_UP)ups[0]++;return false;}));
-        key(KeyEvent.KEYCODE_DPAD_CENTER,0,1);key(KeyEvent.KEYCODE_DPAD_CENTER,1,0);key(KeyEvent.KEYCODE_DPAD_RIGHT,1,0);
+        key(KeyEvent.KEYCODE_DPAD_CENTER,0,1);key(KeyEvent.KEYCODE_DPAD_CENTER,1,0);key(KeyEvent.KEYCODE_DPAD_RIGHT,1,0);Thread.sleep(ViewConfiguration.getDoubleTapTimeout()+120);
         check(ups[0]==1&&Math.abs(click[0]-stopped)<.01f,"confirm clicks the stopped cursor exactly once");
         main(()->web.setOnTouchListener(null));
         key(KeyEvent.KEYCODE_DPAD_RIGHT,0,0);Thread.sleep(70);nav(1);stopped=(Float)get("cx");Thread.sleep(70);
@@ -119,13 +119,88 @@ public class FullscreenInstrumentation extends Instrumentation {
         check(stopped==(Float)get("cx")&&!(Boolean)get("cursorFramePosted"),"page navigation cancels movement and stale repeats");
         key(KeyEvent.KEYCODE_DPAD_LEFT,1,0);
     }
-    @Override public void onCreate(Bundle args){super.onCreate(args);menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));cursorBenchmark=args!=null&&"true".equals(args.getString("cursorBenchmark"));cursorChecks=args!=null&&"true".equals(args.getString("cursorChecks"));start();}
+    void gesturePage() throws Exception {
+        load("gesture.html");nav(2);
+        main(()->{set("cx",web.getWidth()*.5f);set("cy",web.getHeight()*.35f);((View)get("cursor")).setAlpha(1f);});
+    }
+    void doubleConfirm() throws Exception {press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(60);press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(400);}
+    void waitClick() throws Exception {Thread.sleep(ViewConfiguration.getDoubleTapTimeout()+130);}
+    void canceledConfirmUp() throws Exception {main(()->activity.dispatchKeyEvent(KeyEvent.changeFlags(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER),KeyEvent.FLAG_CANCELED)));}
+    void buttonCursor() throws Exception {
+        org.json.JSONArray point=new org.json.JSONArray(js("(function(){var r=document.querySelector('button').getBoundingClientRect();return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight]})()"));
+        main(()->{set("cx",(float)point.getDouble(0)*web.getWidth());set("cy",(float)point.getDouble(1)*web.getHeight());});
+    }
+    void runDoubleConfirmChecks(Bundle out) throws Exception {
+        gesturePage();
+        check(js("!video.paused").equals("true"),"gesture fixture starts playing");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(60);
+        check(js("clicks===0&&!video.paused").equals("true"),"first video tap waits without pausing playback");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(400);
+        check(flag("pseudoFs")&&js("clicks===0&&!video.paused").equals("true"),"double confirm expands video without either click reaching the player");
+        doubleConfirm();
+        check(flag("pseudoFs")&&js("clicks===2").equals("true"),"already-fullscreen double presses preserve ordinary player clicks");
+        press(KeyEvent.KEYCODE_BACK);waitClick();
+        check(!flag("pseudoFs")&&js("clicks===2").equals("true"),"back restores page without a delayed stray click");
+        gesturePage();press(KeyEvent.KEYCODE_DPAD_CENTER);waitClick();
+        check(!flag("pseudoFs")&&js("clicks===1&&video.paused").equals("true"),"single video tap still clicks exactly once");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);waitClick();
+        check(!flag("pseudoFs")&&js("clicks===2&&!video.paused").equals("true"),"separated taps keep normal pause and play behavior");
+        gesturePage();js("video.pause()");doubleConfirm();
+        check(flag("pseudoFs")&&js("video.paused&&clicks===0").equals("true"),"paused video can also be expanded without changing playback");press(KeyEvent.KEYCODE_BACK);
+        load("iframe.html");nav(2);main(()->{set("cx",web.getWidth()*.5f);set("cy",web.getHeight()*.4f);});doubleConfirm();
+        check(flag("pseudoFs"),"double confirm expands cross-origin iframe");press(KeyEvent.KEYCODE_BACK);
+        gesturePage();buttonCursor();press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(120);
+        check(js("buttonClicks===1").equals("true")&&!flag("pseudoFs"),"ordinary button clicks do not wait for the double-tap timeout");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(120);
+        check(js("buttonClicks===2").equals("true")&&!flag("pseudoFs"),"repeated ordinary button clicks remain ordinary clicks");
+        gesturePage();press(KeyEvent.KEYCODE_DPAD_CENTER);press(KeyEvent.KEYCODE_DPAD_RIGHT);waitClick();
+        check(js("clicks===1").equals("true")&&!flag("pseudoFs"),"moving cursor commits the saved single tap once");
+        gesturePage();key(KeyEvent.KEYCODE_DPAD_CENTER,0,0);for(int i=1;i<=4;i++)key(KeyEvent.KEYCODE_DPAD_CENTER,0,i);key(KeyEvent.KEYCODE_DPAD_CENTER,1,0);waitClick();
+        check(js("clicks===1").equals("true")&&!flag("pseudoFs"),"held key repeats do not count as a double confirm");
+        gesturePage();key(KeyEvent.KEYCODE_DPAD_CENTER,0,0);canceledConfirmUp();waitClick();
+        check(js("clicks===0").equals("true")&&!flag("pseudoFs"),"canceled key release produces no click");
+        gesturePage();press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(40);main(()->{((View)get("cursor")).setAlpha(0f);set("chromeAutoHidden",true);});press(KeyEvent.KEYCODE_DPAD_CENTER);waitClick();
+        check(js("clicks===0").equals("true")&&!flag("pseudoFs"),"cursor reveal discards any earlier pending tap");
+        gesturePage();main(()->{((View)get("cursor")).setAlpha(0f);set("chromeAutoHidden",true);});
+        press(KeyEvent.KEYCODE_DPAD_CENTER);press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(60);
+        check(!flag("pseudoFs")&&js("clicks===0").equals("true"),"hidden cursor reveal is not counted as the first tap");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(400);
+        check(flag("pseudoFs")&&js("clicks===0").equals("true"),"two actual taps after reveal expand the player");press(KeyEvent.KEYCODE_BACK);
+        gesturePage();key(KeyEvent.KEYCODE_DPAD_CENTER,0,0);Thread.sleep(760);key(KeyEvent.KEYCODE_DPAD_CENTER,1,0);waitClick();
+        check(flag("pseudoFs")&&js("clicks===0").equals("true"),"long-confirm fullscreen remains available without a click");press(KeyEvent.KEYCODE_BACK);
+        gesturePage();press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(60);key(KeyEvent.KEYCODE_DPAD_CENTER,0,0);Thread.sleep(760);key(KeyEvent.KEYCODE_DPAD_CENTER,1,0);waitClick();
+        check(flag("pseudoFs")&&js("clicks===0").equals("true"),"holding second tap uses long-confirm without leaking the first click");press(KeyEvent.KEYCODE_BACK);
+        gesturePage();press(KeyEvent.KEYCODE_DPAD_CENTER);nav(1);nav(2);waitClick();
+        check(js("clicks===0").equals("true"),"mode change discards pending video clicks");
+        gesturePage();press(KeyEvent.KEYCODE_DPAD_CENTER);main(()->activity.onWindowFocusChanged(false));main(()->activity.onWindowFocusChanged(true));waitClick();
+        check(js("clicks===0").equals("true"),"focus loss discards pending clicks even after focus returns");
+        gesturePage();press(KeyEvent.KEYCODE_DPAD_CENTER);main(()->invoke("onPause",new Class[]{}));waitClick();
+        main(()->{invoke("onResume",new Class[]{});((android.os.Handler)get("ui")).removeCallbacks((Runnable)get("mediaWatch"));});
+        check(js("clicks===0").equals("true"),"app pause discards pending video clicks");
+        gesturePage();press(KeyEvent.KEYCODE_DPAD_CENTER);load("gesture.html?next=1");waitClick();
+        check(js("clicks===0").equals("true")&&!flag("pseudoFs"),"page navigation cancels pending click and probe callbacks");
+        gesturePage();press(KeyEvent.KEYCODE_DPAD_CENTER);js("location.hash='next'");waitClick();
+        check(js("clicks===0").equals("true"),"same-document navigation also invalidates pending clicks");
+        gesturePage();press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(60);key(KeyEvent.KEYCODE_DPAD_CENTER,0,0);canceledConfirmUp();waitClick();
+        check(js("clicks===0").equals("true")&&!flag("pseudoFs"),"canceled second tap does not produce delayed clicks");
+        gesturePage();js((String)get("fsScript")+";var probe=__homeTvFs.probeAt;__homeTvFs.probeAt=function(){var until=performance.now()+180;while(performance.now()<until){}return probe.apply(this,arguments)}");doubleConfirm();
+        check(flag("pseudoFs")&&js("clicks===0").equals("true"),"double tap remains correct when player probe is delayed");press(KeyEvent.KEYCODE_BACK);
+        gesturePage();buttonCursor();js((String)get("fsScript")+";var probe=__homeTvFs.probeAt;__homeTvFs.probeAt=function(){var until=performance.now()+180;while(performance.now()<until){}return probe.apply(this,arguments)}");doubleConfirm();
+        check(js("buttonClicks===2").equals("true")&&!flag("pseudoFs"),"delayed non-player probe preserves both ordinary clicks");
+        gesturePage();js((String)get("fsScript")+";var onAt=__homeTvFs.onAt;__homeTvFs.onAt=function(){var r=onAt.apply(this,arguments);var until=performance.now()+180;while(performance.now()<until){}return r}");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(60);press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(40);main(()->invoke("onPause",new Class[]{}));Thread.sleep(250);
+        main(()->{invoke("onResume",new Class[]{});((android.os.Handler)get("ui")).removeCallbacks((Runnable)get("mediaWatch"));});Thread.sleep(250);
+        check(!flag("pseudoFs")&&js("!__homeTvFs.active()&&clicks===0").equals("true"),"canceled async expansion rolls back only its own player");
+        out.putString("stream",results.toString());finish(-1,out);
+    }
+    @Override public void onCreate(Bundle args){super.onCreate(args);menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));cursorBenchmark=args!=null&&"true".equals(args.getString("cursorBenchmark"));cursorChecks=args!=null&&"true".equals(args.getString("cursorChecks"));doubleConfirmChecks=args!=null&&"true".equals(args.getString("doubleConfirmChecks"));start();}
     @Override public void onStart(){Bundle out=new Bundle();try{
         Intent intent=new Intent(getTargetContext(),MainActivity.class);intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity=(MainActivity)startActivitySync(intent);web=(WebView)get("web");
         main(()->((android.os.Handler)get("ui")).removeCallbacks((Runnable)get("mediaWatch")));
         if(menuBenchmark){runMenuBenchmark(out);return;}
         if(cursorBenchmark){runCursorBenchmark(out);return;}
+        if(doubleConfirmChecks){runDoubleConfirmChecks(out);return;}
         load("video.html");
         check(js("document.querySelector('video').readyState>=2").equals("true"),"silent video loaded");
         nav(0);

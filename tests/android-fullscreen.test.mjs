@@ -36,3 +36,29 @@ test('cross-origin iframe can be expanded without accessing its document',()=>{
 test('focus mode uses selected player rather than cursor position',()=>{
  const f=fixture();f.setHit(f.body);assert.equal(f.fs.onAt(.9,.9,true),'on');
 });
+
+test('double-confirm probe does not expand or pause a video',()=>{
+ const f=fixture();const id=f.fs.probeAt(.2,.3,false);
+ assert.notEqual(id,'none');assert.equal(f.fs.active(),false);assert.equal(f.video.paused,false);
+ assert.equal(f.fs.probeAt(.2,.3,false),id);
+ assert.equal(f.fs.onAt(.2,.3,false,true,id),'on');
+});
+test('double-confirm can expand a paused video while long-confirm behavior stays unchanged',()=>{
+ const f=fixture('VIDEO',true),id=f.fs.probeAt(.2,.3,false);
+ assert.notEqual(id,'none');assert.equal(f.fs.onAt(.2,.3,false),'none');
+ assert.equal(f.fs.onAt(.2,.3,false,true,id),'on');assert.equal(f.video.paused,true);
+});
+test('double-confirm is bound to the same player and stale rollback cannot undo another target',()=>{
+ const f=fixture(),id=f.fs.probeAt(.2,.3,false),other={...f.video};f.setHit(other);
+ assert.equal(f.fs.onAt(.2,.3,false,true,id),'none');
+ const next=f.fs.probeAt(.2,.3,false);assert.notEqual(next,id);
+ assert.equal(f.fs.onAt(.2,.3,false,true,next),'on');
+ assert.equal(f.fs.offIf(id),'none');assert.equal(f.fs.active(),true);
+ assert.equal(f.fs.offIf(next),'off');assert.equal(f.fs.active(),false);
+});
+test('double-confirm probe ignores unrelated page areas and never reads cross-origin frame documents',()=>{
+ const f=fixture('IFRAME');Object.defineProperty(f.video,'contentDocument',{get(){throw Error('cross-origin access');}});
+ const id=f.fs.probeAt(.2,.3,false);assert.notEqual(id,'none');
+ assert.equal(f.fs.onAt(.2,.3,false,true,id),'on');f.fs.off();
+ f.setHit(f.body);assert.equal(f.fs.probeAt(.2,.3,false),'none');assert.equal(f.fs.probeAt(.9,.9,false),'none');
+});
