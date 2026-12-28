@@ -1,5 +1,7 @@
 # 집TV
 
+현재 사용 방법: [집TV 사용자 설명서](docs/user-guide.ko.md) — 메뉴, 커스텀 주소 추가, IPTV, 리모컨, 앱 업데이트 안내.
+
 개발 현황과 남은 작업: [2026년 11월 27일 업무일지](docs/work-log-2026-11-27.md), [2부: 외부 배포·Android TV 앱](docs/work-log-2026-11-27-part2.md), [3부: IPTV 재생 확인·보류](docs/work-log-2026-11-27-part3.md).
 
 **외부 접속 주소: https://hometv-kappa.vercel.app** (Vercel + Neon). Android TV·폰 앱은 [`android/`](android) 와 [GitHub 릴리스](https://github.com/tenjung/hometv/releases)를 참고하세요.

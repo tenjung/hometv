@@ -20,6 +20,8 @@ import android.os.Looper;
 import android.os.Message;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.view.Choreographer;
+import android.view.ViewConfiguration;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -100,6 +102,11 @@ public class MainActivity extends Activity {
     private boolean backLongPressed;
     private String navScript = "";
     private float cx, cy;
+    private final CursorMotion cursorMotion = new CursorMotion();
+    private boolean cursorFramePosted;
+    private long cursorScrollAt;
+    private final Choreographer.FrameCallback cursorFrame = this::advanceCursor;
+
     private long touchDownTime;
     private int navBeforeCustom;
     private boolean externalCustom, chromeBeforeCustom;
@@ -822,6 +829,7 @@ public class MainActivity extends Activity {
     }
 
     private void showMenu() {
+        cancelRemoteInput();
         boolean desktop = prefs.getBoolean(KEY_DESKTOP, false);
         String[] items = {
                 "주소창으로 이동",
@@ -885,6 +893,7 @@ public class MainActivity extends Activity {
     }
 
     private void setNav(int mode) {
+        stopCursorMotion();
         nav = mode;
         cursorFromFocus = false;
         setCursor(mode == NAV_CURSOR);
@@ -966,24 +975,100 @@ public class MainActivity extends Activity {
         cursor.setY(cy - r);
     }
 
-    private void moveCursor(int dx, int dy, int repeat) {
-        float step = dp(10 + Math.min(repeat, 12) * 4);
+    private static int cursorDirection(int key) {
+        switch (key) {
+            case KeyEvent.KEYCODE_DPAD_LEFT: return CursorMotion.LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return CursorMotion.RIGHT;
+            case KeyEvent.KEYCODE_DPAD_UP: return CursorMotion.UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return CursorMotion.DOWN;
+            default: return 0;
+        }
+    }
+
+    private boolean cursorCanMove() {
+        return cursorOn && hasWindowFocus() && (externalCustom
+                ? customView != null && customView.isShown() : customView == null && web.hasFocus());
+    }
+
+    private void scheduleCursorFrame() {
+        if (!cursorFramePosted && cursorMotion.isMoving()) {
+            cursorFramePosted = true;
+            Choreographer.getInstance().postFrameCallback(cursorFrame);
+        }
+    }
+
+    private void cancelCursorFrame() {
+        if (cursorFramePosted) Choreographer.getInstance().removeFrameCallback(cursorFrame);
+        cursorFramePosted = false;
+    }
+
+    private void stopCursorMotion() {
+        cursorMotion.stop();
+        cancelCursorFrame();
+        cursorScrollAt = 0;
+    }
+
+    private long cursorInputTimeout() {
+        return Math.max(1000, ViewConfiguration.getKeyRepeatTimeout() + ViewConfiguration.getKeyRepeatDelay() * 4L);
+    }
+
+    private void advanceCursor(long frameTimeNs) {
+        cursorFramePosted = false;
+        long now = SystemClock.uptimeMillis();
+        // Use elapsed real time with a bounded step so a late frame never causes a jump.
+        if (!cursorCanMove() || !cursorMotion.advance(System.nanoTime(), now, cursorInputTimeout())) {
+            stopCursorMotion();
+            return;
+        }
+        lastKeyAt = now;
+        float density = getResources().getDisplayMetrics().density;
+        if (cursorMotion.deltaX() != 0 || cursorMotion.deltaY() != 0)
+            moveCursorBy(cursorMotion.deltaX() * density, cursorMotion.deltaY() * density, now);
+        scheduleCursorFrame();
+    }
+
+    private void moveCursorBy(float dx, float dy, long now) {
         View surface = externalCustom ? customView : web;
         float w = surface.getWidth(), h = surface.getHeight();
-        float nx = cx + dx * step, ny = cy + dy * step;
+        float nx = cx + dx, ny = cy + dy;
         boolean edgeX = nx < 0 || nx > w - 1, edgeY = ny < 0 || ny > h - 1;
         cx = Math.max(0, Math.min(w - 1, nx));
         cy = Math.max(0, Math.min(h - 1, ny));
         placeCursor();
-        if (externalFullscreen()) return;
+        if (pseudoFs || externalCustom) return;
         if (edgeY && dy < 0 && !web.canScrollVertically(-1)) {
             focusToolbar();
             return;
         }
-        if (edgeX || edgeY) wheel(edgeY ? -dy : 0, edgeX ? -dx : 0);
+        // Preserve the old ~20Hz edge-scroll pace independently of display refresh rate.
+        if ((edgeX || edgeY) && now >= cursorScrollAt) {
+            cursorScrollAt = now + 50;
+            wheel(edgeY ? -Math.signum(dy) : 0, edgeX ? -Math.signum(dx) : 0);
+        }
+    }
+
+    private void cursorDirectionKey(KeyEvent event, int direction) {
+        long now = SystemClock.uptimeMillis();
+        cursorMotion.expire(now, cursorInputTimeout());
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            cursorMotion.keyUp(direction, now);
+        } else if (event.getAction() == KeyEvent.ACTION_DOWN && cursorCanMove()) {
+            if (event.getRepeatCount() > 0 && !cursorMotion.isHeld(direction)) return;
+            if (confirmKey != -1 || touchActive) cancelRemoteInput();
+            boolean fresh = cursorMotion.keyDown(direction, event.getRepeatCount() > 0, now);
+            // A small immediate nudge keeps short taps precise and responsive.
+            if (fresh && cursorMotion.isMoving()) {
+                int dx = cursorMotion.horizontal(), dy = cursorMotion.vertical();
+                float step = 4f * getResources().getDisplayMetrics().density;
+                if (dx != 0 && dy != 0) step *= .70710678f;
+                moveCursorBy(dx * step, dy * step, now);
+            }
+        }
+        if (cursorMotion.isMoving()) scheduleCursorFrame(); else cancelCursorFrame();
     }
 
     private void focusToolbar() {
+        stopCursorMotion();
         if (chromeAutoHidden) showChrome();
         View first = toolbar.getChildAt(0);
         if (first != null) first.requestFocus();
@@ -1010,6 +1095,7 @@ public class MainActivity extends Activity {
     }
 
     private void cancelRemoteInput() {
+        stopCursorMotion();
         ui.removeCallbacks(confirmLongPress);
         if (confirmKey != -1) swallowUp = confirmKey;
         confirmKey = -1;
@@ -1034,6 +1120,14 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
+        int direction = cursorDirection(k);
+        // Release is authoritative even if the WebView lost focus after key-down.
+        if (direction != 0 && e.getAction() == KeyEvent.ACTION_UP) {
+            long now = SystemClock.uptimeMillis();
+            cursorMotion.expire(now, cursorInputTimeout());
+            cursorMotion.keyUp(direction, now);
+            if (!cursorMotion.isMoving()) cancelCursorFrame();
+        }
         // 영상 재생 중 숨겨 둔 상태에서 키를 누르면 커서만 다시 보인다(위쪽 툴바는 맨 위로 올라갈 때 나타남).
         boolean keyDown = e.getAction() == KeyEvent.ACTION_DOWN;
         // 막대·커서가 숨어 있을 때 첫 방향키·확인은 "보이기"만 한다(바로 일시정지·클릭되지 않게). 뗄 때 신호도 같이 삼킨다.
@@ -1087,6 +1181,7 @@ public class MainActivity extends Activity {
             }
             return true;
         }
+        if (centerKey && keyDown && e.getRepeatCount() == 0) stopCursorMotion();
         if (centerKey && keyDown && e.getRepeatCount() == 0 && tv && !typing
                 && customView == null && !pseudoFs && web.hasFocus()
                 && (nav == NAV_CURSOR || nav == NAV_FOCUS) && !isHome(String.valueOf(web.getUrl()))) {
@@ -1117,16 +1212,10 @@ public class MainActivity extends Activity {
             boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
             switch (code) {
                 case KeyEvent.KEYCODE_DPAD_LEFT:
-                    if (down) moveCursor(-1, 0, e.getRepeatCount());
-                    return true;
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    if (down) moveCursor(1, 0, e.getRepeatCount());
-                    return true;
                 case KeyEvent.KEYCODE_DPAD_UP:
-                    if (down) moveCursor(0, -1, e.getRepeatCount());
-                    return true;
                 case KeyEvent.KEYCODE_DPAD_DOWN:
-                    if (down) moveCursor(0, 1, e.getRepeatCount());
+                    cursorDirectionKey(e, direction);
                     return true;
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
@@ -1195,6 +1284,7 @@ public class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemBars();
+        else if (web != null) cancelRemoteInput();
     }
 
     @Override
@@ -1409,6 +1499,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        cancelRemoteInput();
+        ui.removeCallbacks(mediaWatch);
         if (tlsSplitProxy != null) tlsSplitProxy.close();
         web.destroy();
         super.onDestroy();

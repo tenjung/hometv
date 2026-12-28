@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 
 /** Runs against local silent-video fixtures; no production catalog or device preferences are changed. */
 public class FullscreenInstrumentation extends Instrumentation {
-    private boolean menuBenchmark, assertMenu;
+    private boolean menuBenchmark, assertMenu, cursorBenchmark, cursorChecks;
     MainActivity activity;
     android.content.SharedPreferences preferences;
     String previousHome;
@@ -54,12 +54,78 @@ public class FullscreenInstrumentation extends Instrumentation {
         if(previousHome==null)preferences.edit().remove(key).commit();else preferences.edit().putString(key,previousHome).commit();preferences=null;
         out.putString("stream",results.toString());finish(-1,out);
     }
-    @Override public void onCreate(Bundle args){super.onCreate(args);menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));start();}
+    void runCursorBenchmark(Bundle out) throws Exception {
+        load("video.html");nav(2);
+        final java.util.List<Float> positions=new java.util.ArrayList<>();
+        final java.util.List<Long> times=new java.util.ArrayList<>();final boolean[] running={true};
+        final Choreographer.FrameCallback[] sample={null};
+        main(()->{
+            set("cx",web.getWidth()*.1f);set("cy",web.getHeight()*.5f);((View)get("cursor")).setAlpha(1f);
+            invoke("placeCursor",new Class[]{});
+            sample[0]=frame->{if(!running[0])return;try{positions.add((Float)get("cx"));times.add(frame);}catch(Exception e){throw new RuntimeException(e);}Choreographer.getInstance().postFrameCallback(sample[0]);};
+            Choreographer.getInstance().postFrameCallback(sample[0]);
+        });
+        for(int i=0;i<10;i++){key(KeyEvent.KEYCODE_DPAD_RIGHT,0,i);Thread.sleep(50);}
+        key(KeyEvent.KEYCODE_DPAD_RIGHT,1,0);
+        float stopped=(Float)get("cx");Thread.sleep(120);
+        check(stopped==(Float)get("cx"),"cursor stops on key release");
+        main(()->{running[0]=false;Choreographer.getInstance().removeFrameCallback(sample[0]);});
+        int changed=0;float maxJump=0;long maxGap=0;
+        for(int i=1;i<positions.size();i++){float d=Math.abs(positions.get(i)-positions.get(i-1));if(d>.01f)changed++;maxJump=Math.max(maxJump,d);maxGap=Math.max(maxGap,times.get(i)-times.get(i-1));}
+        float density=getTargetContext().getResources().getDisplayMetrics().density;
+        results.append("CURSOR samples=").append(positions.size()).append(" changedFrames=").append(changed).append(" maxJumpDp=").append(maxJump/density).append(" maxFrameGapMs=").append(maxGap/1e6).append('\n');
+        if(cursorChecks){
+            check(changed>12,"frame updates continue between ten key-repeat events");
+            check(maxJump/density<30,"per-frame cursor displacement is bounded");
+            verifyCursorCancellation();
+        }
+        out.putString("stream",results.toString());finish(-1,out);
+    }
+    void verifyCursorCancellation() throws Exception {
+        check(!(Boolean)get("cursorFramePosted"),"no cursor callback remains after release");
+        float density=getTargetContext().getResources().getDisplayMetrics().density;
+        main(()->{set("cx",web.getWidth()*.25f);set("cy",web.getHeight()*.5f);});
+        float before=(Float)get("cx");
+        main(()->{
+            activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT));
+            activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_RIGHT));
+        });
+        check(Math.abs(((Float)get("cx")-before)/density-4)<.01f,"short tap makes a precise four-dp nudge");
+        float stopped=(Float)get("cx");Thread.sleep(80);
+        check(stopped==(Float)get("cx")&&!(Boolean)get("cursorFramePosted"),"released tap remains idle without animation work");
+        key(KeyEvent.KEYCODE_DPAD_RIGHT,0,0);Thread.sleep(90);
+        key(KeyEvent.KEYCODE_DPAD_CENTER,0,0);stopped=(Float)get("cx");
+        key(KeyEvent.KEYCODE_DPAD_RIGHT,0,3);Thread.sleep(80);
+        check(stopped==(Float)get("cx")&&(Integer)get("confirmKey")==KeyEvent.KEYCODE_DPAD_CENTER,"confirm freezes position and stale direction repeats preserve the click");
+        final float[] click={-1,-1};final int[] ups={0};
+        main(()->web.setOnTouchListener((v,e)->{click[0]=e.getX();click[1]=e.getY();if(e.getAction()==MotionEvent.ACTION_UP)ups[0]++;return false;}));
+        key(KeyEvent.KEYCODE_DPAD_CENTER,0,1);key(KeyEvent.KEYCODE_DPAD_CENTER,1,0);key(KeyEvent.KEYCODE_DPAD_RIGHT,1,0);
+        check(ups[0]==1&&Math.abs(click[0]-stopped)<.01f,"confirm clicks the stopped cursor exactly once");
+        main(()->web.setOnTouchListener(null));
+        key(KeyEvent.KEYCODE_DPAD_RIGHT,0,0);Thread.sleep(70);nav(1);stopped=(Float)get("cx");Thread.sleep(70);
+        check(stopped==(Float)get("cx")&&!(Boolean)get("cursorFramePosted"),"navigation-mode change stops cursor immediately");
+        key(KeyEvent.KEYCODE_DPAD_RIGHT,1,0);nav(2);
+        key(KeyEvent.KEYCODE_DPAD_RIGHT,0,0);Thread.sleep(70);
+        main(()->activity.onWindowFocusChanged(false));stopped=(Float)get("cx");Thread.sleep(70);
+        check(stopped==(Float)get("cx")&&!(Boolean)get("cursorFramePosted"),"window focus loss cancels movement");
+        main(()->activity.onWindowFocusChanged(true));key(KeyEvent.KEYCODE_DPAD_RIGHT,0,2);Thread.sleep(70);
+        check(stopped==(Float)get("cx")&&!(Boolean)get("cursorFramePosted"),"old repeats cannot resume movement after focus returns");
+        key(KeyEvent.KEYCODE_DPAD_RIGHT,1,0);key(KeyEvent.KEYCODE_DPAD_RIGHT,0,0);Thread.sleep(70);
+        main(()->invoke("onPause",new Class[]{}));stopped=(Float)get("cx");Thread.sleep(70);
+        check(stopped==(Float)get("cx")&&!(Boolean)get("cursorFramePosted"),"app pause cancels movement");
+        main(()->{invoke("onResume",new Class[]{});((android.os.Handler)get("ui")).removeCallbacks((Runnable)get("mediaWatch"));});
+        key(KeyEvent.KEYCODE_DPAD_RIGHT,1,0);key(KeyEvent.KEYCODE_DPAD_LEFT,0,0);Thread.sleep(70);load("iframe.html");stopped=(Float)get("cx");
+        key(KeyEvent.KEYCODE_DPAD_LEFT,0,2);Thread.sleep(70);
+        check(stopped==(Float)get("cx")&&!(Boolean)get("cursorFramePosted"),"page navigation cancels movement and stale repeats");
+        key(KeyEvent.KEYCODE_DPAD_LEFT,1,0);
+    }
+    @Override public void onCreate(Bundle args){super.onCreate(args);menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));cursorBenchmark=args!=null&&"true".equals(args.getString("cursorBenchmark"));cursorChecks=args!=null&&"true".equals(args.getString("cursorChecks"));start();}
     @Override public void onStart(){Bundle out=new Bundle();try{
         Intent intent=new Intent(getTargetContext(),MainActivity.class);intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity=(MainActivity)startActivitySync(intent);web=(WebView)get("web");
         main(()->((android.os.Handler)get("ui")).removeCallbacks((Runnable)get("mediaWatch")));
         if(menuBenchmark){runMenuBenchmark(out);return;}
+        if(cursorBenchmark){runCursorBenchmark(out);return;}
         load("video.html");
         check(js("document.querySelector('video').readyState>=2").equals("true"),"silent video loaded");
         nav(0);
