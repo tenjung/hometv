@@ -22,16 +22,15 @@ test('deduplicate exact URLs and official channels, never just titles',()=>{
  assert.equal(viewingCatalog([seeds.find(c=>c.id==='yt-ytn'),a,b]).length,1);
  for(const id of ['ebs','kbs','ext-tvchosun','ext-jtbc','yt-ytn','yt-kbs'])assert.equal(watchable(seeds.find(c=>c.id===id)),false,id);
 });
-test('legacy verified, landing pages and link collections cannot establish anonymous VOD playback',()=>{
- const vod={...c('vod'),category:'vod',verified:true,playbackCheck:undefined};assert.equal(watchable(vod),false);
- const check={anonymous:true,played:true,url:vod.url,checkedAt:'2026-12-28T00:00:00Z'};
- assert.equal(watchable({...vod,playbackCheck:check}),true);
- assert.equal(watchable({...vod,playbackCheck:{...check,url:'https://other.test/'}}),false);
- for(const access of ['login','subscription'])assert.equal(watchable({...vod,access,playbackCheck:check}),false);
+test('custom replay directories are visible without playback verification; gated sites stay hidden',()=>{
+ const vod={...c('vod'),verified:false,playbackCheck:undefined};
+ assert.equal(watchable(vod),true);
+ for(const id of ['drama-links','drama-jusohot','drama-yugiyu'])assert.equal(watchable(seeds.find(c=>c.id===id)),true,id);
+ for(const access of ['login','subscription'])assert.equal(watchable({...vod,access}),false);
 });
 test('one catalog prevents excluded favorites, recents, search and channel switch reappearance',()=>{
  const list=viewingCatalog(seeds),ids=new Set(list.map(c=>c.id));
- for(const id of ['ott-wavve','ott-tving','drama-links','drama-jusohot','drama-yugiyu','kbs-vod','sbs','sbs-s29','ext-mbc'])assert.equal(ids.has(id),false,id);
- const stored=['drama-links','ott-tving',list[0].id];
+ for(const id of ['ott-wavve','ott-tving','kbs-vod','sbs','sbs-s29','ext-mbc'])assert.equal(ids.has(id),false,id);
+ const stored=['kbs-vod','ott-tving',list[0].id];
  assert.deepEqual(stored.map(id=>list.find(c=>c.id===id)).filter(Boolean).map(c=>c.id),[list[0].id]);
 });

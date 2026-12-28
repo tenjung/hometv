@@ -2,7 +2,7 @@
 
 - Navigation: Home, TV (catalog live + IPTV source/group/EPG), Radio, External sites, Favorites, Settings. Search is on Home.
 - One viewing catalog controls home/search/favorites/recents/player switching and family channel API. Admin API retains original records/IDs. API envelopes are unchanged.
-- External sites are limited to custom replay links; broadcaster, news and YouTube external pages are excluded along with login/subscription entries and SBS restricted/preview channels. External VOD requires a separate anonymous/played record bound to its exact URL and a valid check timestamp; legacy `verified` is insufficient. No external VOD currently has such evidence, so the UI displays an empty VOD notice.
+- External sites are limited to custom replay links; broadcaster, news and YouTube external pages are excluded along with login/subscription entries and SBS restricted/preview channels. Per the latest user instruction, custom replay sites and link directories are displayed without any playback-verification prerequisite. The three supplied directories are 주소핫, 주소월드 and 여기여. Login/subscription and broadcaster external pages remain excluded.
 - Duplicate URLs ignore fragments/trailing slash; official catalog identity and IPTV tvg-id (quality suffix ignored) also merge duplicates. Titles alone do not merge channels.
 - Android external fullscreen saves/restores navigation mode independently for pseudo and native fullscreen. The native custom view receives touch events, with a root-level cursor overlay. Edge movement is clamped. Hidden-cursor wake consumes down/repeat/up. Pause/navigation cancel long press and in-progress touch.
 
@@ -25,3 +25,12 @@
 ## Deployment
 
 Production UI, signed APK publication, updater detection and physical TV operation are separate verification stages. Physical TV installation and operation have not been tested.
+
+
+## Menu responsiveness follow-up
+
+- Rail expansion now uses CSS focus/hover state; opening it does not update App state. Focusing another menu item does not mount its catalog. Confirm or Right selects the menu and enters its content; mouse click still selects directly.
+- Removed width animation and the fixed 30ms content-focus timer. IPTV membership uses a stable Set instead of rebuilding and searching an ID array during repeated renders.
+- Google TV emulator, production web build, fixture containing 540 IPTV channels: 12 open trials each produced 0 catalog DOM mutations (previously 2 per open). Moving focus to TV produced 0 catalog mutations and left Home visible (previously 9 mutation records and a mounted 121-card TV catalog). Right then selected TV and entered its 121-card catalog.
+- Two-animation-frame samples remained around 20-34ms in both builds; this measurement does not establish a timing reduction on a physical TV. The verified improvement is removal of catalog work from menu open/focus.
+- `npm test`: 66 passed. TypeScript and web build passed. Android test APK built and four menu integration assertions passed. No production Android code changed in this follow-up; APK 1.12 remains current.

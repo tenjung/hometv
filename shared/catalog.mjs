@@ -1,5 +1,5 @@
 import {getOfficialChannel,SOLO_PAGE} from './playback.mjs';
-// Evidence is bound to the exact site URL. Legacy TV verification is unrelated.
+// Custom replay directories are shown without requiring playback verification.
 export function watchable(c){
  if(!c.visible)return false;
  const o=getOfficialChannel(c);
@@ -9,7 +9,7 @@ export function watchable(c){
  if(c.kind==='external'&&(c.category!=='vod'||/(^|\.)(kbs\.co\.kr|sbs\.co\.kr|ebs\.co\.kr|imbc\.com|jtbc\.co\.kr|tvchosun\.com|mbn\.co\.kr|yonhapnewstv\.co\.kr|youtube\.com|youtu\.be)$/.test(host)))return false;
  if(/(^|\.)(wavve\.com|tving\.com)$/.test(host))return false;
  if((o&&o.mode!=='full')||c.access==='login'||c.access==='subscription'||/^ott-/.test(c.id)||/로그인.*필요|이용권.*필요/.test(c.group||''))return false;
- if(c.kind==='external'&&c.category==='vod')return c.playbackCheck?.anonymous===true&&c.playbackCheck?.played===true&&c.playbackCheck?.url===c.url&&Number.isFinite(Date.parse(c.playbackCheck?.checkedAt));
+
  return true;
 }
 // Provider IDs observed in the configured playlists and their official channel pages.

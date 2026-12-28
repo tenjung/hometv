@@ -133,12 +133,13 @@ export default function App(){
  function markRecent(id:string){setRecent(list=>[id,...list.filter(x=>x!==id)].slice(0,24));}
  const allIptv=useMemo(()=>iptvChannels(iptvSources),[iptvSources]);
  const everything=useMemo(()=>viewingCatalog([...channels,...allIptv]),[channels,allIptv]);
- const visible=everything.filter(c=>!c.iptv);
+ const visible=useMemo(()=>everything.filter(c=>!c.iptv),[everything]);
+ const allowedIptvIds=useMemo(()=>new Set(everything.filter(c=>c.iptv).map(c=>c.id)),[everything]);
  const filtered=useMemo(()=>everything.filter(c=>(view==='home'||view==='tv'&&menuGroup(c)==='tv'&&!c.iptv||view==='radio'&&menuGroup(c)==='radio'||view==='external'&&menuGroup(c)==='external'||view==='favorites'&&favorites.includes(c.id)||view==='recent'&&recent.includes(c.id))&&`${c.title} ${c.subtitle}`.toLowerCase().includes(query.toLowerCase())&&(view!=='radio'||liveGroup==='all'||getOfficialChannel(c)?.broadcaster===liveGroup.toUpperCase())).sort((a,b)=>view==='recent'?recent.indexOf(a.id)-recent.indexOf(b.id):a.order-b.order),[everything,view,favorites,recent,query,liveGroup]);
- const [featured,setFeatured]=useState(''),[railOpen,setRailOpen]=useState(false);
+ const [featured,setFeatured]=useState('');
  function navigate(next:View){if(next===view)return;setView(next);setQuery('');setLiveGroup('all');window.scrollTo({top:0});}
  // 메뉴에서 확인·▶: 오른쪽 내용의 첫 항목으로 초점을 옮긴다.
- function enterContent(){setTimeout(()=>{const first=document.querySelector<HTMLElement>('#main-content input, #main-content .live-filters button.selected, #main-content .gtv-tile, #main-content button');first?.focus();},30);}
+ function enterContent(){requestAnimationFrame(()=>{const first=document.querySelector<HTMLElement>('#main-content input, #main-content .live-filters button.selected, #main-content .gtv-tile, #main-content button');first?.focus();});}
  const pick=(ids:string[])=>ids.map(id=>everything.find(c=>c.id===id)).filter((c):c is Channel=>!!c);
  const favoriteRow=pick(favorites),recentRow=pick(recent).slice(0,12);
  const continueRow=pick([...favorites,...recent.filter(id=>!favorites.includes(id))]).slice(0,12);
@@ -167,10 +168,10 @@ export default function App(){
  const active=layer?.type==='watch'?everything.find(c=>c.id===layer.id):null;
  if(!session)return <div className="boot"><Brand/>{initialError?<><p role="alert">{initialError}</p><button className="secondary" onClick={()=>location.reload()}>다시 불러오기</button></>:<LoaderCircle className="spin" size={28}/>}</div>;
  if(!session.authenticated)return <main className="login-page"><section className="login-story"><Brand/><div className="login-message"><span className="eyebrow">YOUR VERY OWN SCREEN</span><h2>오늘도, 집이<br/>가장 좋은<br/><span>영화관.</span></h2><p>좋아하는 방송과 이야기들을 한곳에.<br/>우리 가족만의 TV가 시작됩니다.</p><div className="login-perks"><span><Tv size={16}/>안드로이드 TV</span><span><Monitor size={16}/>PC</span><span><Heart size={16}/>우리 가족</span></div></div><div className="login-caption">조금 더 편안한 우리집의 저녁 · 집TV</div></section><section className="login-entry"><PinForm onSuccess={setSession}/><button className="login-admin" onClick={()=>open({type:'admin'})}><Settings size={15}/>관리자로 접속</button></section>{layer?.type==='admin'&&<Dialog title="관리자 접속" onClose={close}><PinForm admin onSuccess={s=>{setSession(s);close();}} onCancel={close}/></Dialog>}</main>;
- return <div className={'gtv-shell rail-layout'+(railOpen?' rail-open':'')}>
- <nav className="rail" hidden={!!active} aria-label="주 메뉴" onFocus={()=>{setRailOpen(true);leaveBrowse();}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setRailOpen(false);}} onMouseEnter={()=>setRailOpen(true)} onMouseLeave={()=>{if(!(document.activeElement as HTMLElement)?.closest('.rail'))setRailOpen(false);}} onKeyDown={e=>{if(e.key==='ArrowRight'||e.key==='Enter'){const t=(e.target as HTMLElement).dataset.view;if(t==='settings')return;e.preventDefault();e.stopPropagation();enterContent();}}}>
+ return <div className="gtv-shell rail-layout">
+ <nav className="rail" hidden={!!active} aria-label="주 메뉴" onFocus={leaveBrowse} onKeyDown={e=>{if(e.key==='ArrowRight'||e.key==='Enter'){const t=(e.target as HTMLElement).dataset.view;if(t==='settings')return;e.preventDefault();e.stopPropagation();if(navs.some(n=>n.id===t))navigate(t as View);enterContent();}}}>
   <div className="rail-brand"><Brand/></div>
-  {navs.map(({id,name,icon:Icon})=><button key={id} data-view={id} className={'rail-item'+(view===id?' active':'')} aria-current={view===id?'page':undefined} onFocus={()=>navigate(id)} onClick={()=>{navigate(id);enterContent();}}><Icon size={24}/><span>{name}</span></button>)}
+  {navs.map(({id,name,icon:Icon})=><button key={id} data-view={id} className={'rail-item'+(view===id?' active':'')} aria-current={view===id?'page':undefined} onClick={()=>{navigate(id);enterContent();}}><Icon size={24}/><span>{name}</span></button>)}
   <span className="rail-gap"/>
   <button data-view="settings" className="rail-item" onClick={()=>open({type:'settings'})}><Settings size={24}/><span>설정</span></button>
  </nav>
@@ -193,7 +194,7 @@ export default function App(){
   :<>
    <div className="gtv-page-head"><h1>{navs.find(n=>n.id===view)?.name||'최근 이용'}</h1><p>{view==='tv'?everything.filter(c=>menuGroup(c)==='tv').length:filtered.length}개의 항목</p></div>
    {view==='radio'&&<div className="live-filters" role="group" aria-label="라디오 분류">{[['all','전체'],['kbs','KBS'],['sbs','SBS']].map(([id,label])=><button key={id} className={liveGroup===id?'selected':''} aria-pressed={liveGroup===id} onClick={()=>setLiveGroup(id)}>{label}</button>)}</div>}
-   {view==='tv'?<><div className="gtv-grid">{filtered.map(c=>tile(c,'wide'))}</div><IptvPage sources={iptvSources} allowedIds={everything.map(c=>c.id)} active={!active} render={(c,program)=>tile(c,'wide',program)}/></>:view==='external'?<div className="external-page"><p className="external-note">직접 등록한 커스텀 다시보기 사이트입니다. 리모컨 <kbd>뒤로</kbd>로 집TV에 돌아올 수 있어요.</p>{!filtered.some(c=>c.category==='vod')&&<p className="external-note">비로그인 영상 재생이 확인된 커스텀 다시보기 사이트가 없어요.</p>}{[...EXTERNAL_GROUPS,...new Set(filtered.map(externalGroup))].filter((g,i,a)=>a.indexOf(g)===i).map(g=>{const items=filtered.filter(c=>externalGroup(c)===g);return items.length?<section className="gtv-row" key={g}><div className="gtv-row-head"><h2>{g}</h2></div><div className="gtv-grid">{items.map(c=>tile(c,'wide'))}</div></section>:null;})}</div>
+   {view==='tv'?<><div className="gtv-grid">{filtered.map(c=>tile(c,'wide'))}</div><IptvPage sources={iptvSources} allowedIds={allowedIptvIds} active={!active} render={(c,program)=>tile(c,'wide',program)}/></>:view==='external'?<div className="external-page"><p className="external-note">직접 등록한 커스텀 다시보기 사이트입니다. 리모컨 <kbd>뒤로</kbd>로 집TV에 돌아올 수 있어요.</p>{!filtered.some(c=>c.category==='vod')&&<p className="external-note">등록된 커스텀 다시보기 사이트가 없어요.</p>}{[...EXTERNAL_GROUPS,...new Set(filtered.map(externalGroup))].filter((g,i,a)=>a.indexOf(g)===i).map(g=>{const items=filtered.filter(c=>externalGroup(c)===g);return items.length?<section className="gtv-row" key={g}><div className="gtv-row-head"><h2>{g}</h2></div><div className="gtv-grid">{items.map(c=>tile(c,'wide'))}</div></section>:null;})}</div>
       :filtered.length?<div className="gtv-grid">{filtered.map(c=>tile(c,'wide'))}</div>
    :<div className="empty-state">{view==='favorites'?<Heart/>:view==='recent'?<Clock3/>:<Search/>}<h2>{query?'찾는 항목이 없어요':view==='favorites'?'좋아하는 방송을 담아보세요':view==='recent'?'아직 이용한 항목이 없어요':'등록된 항목이 없어요'}</h2><p>{query?'등록한 제목이나 설명으로 다시 검색해 주세요.':view==='favorites'?'시청 화면의 하트를 누르면 이곳에 모아드려요.':'홈에서 방송을 선택하거나 관리 화면에서 링크를 추가해 주세요.'}</p><button className="secondary" onClick={()=>navigate('home')}>홈으로</button></div>}
   </>}

@@ -10,6 +10,7 @@ import java.util.concurrent.*;
 
 /** Runs against local silent-video fixtures; no production catalog or device preferences are changed. */
 public class FullscreenInstrumentation extends Instrumentation {
+    private boolean menuBenchmark, assertMenu;
     MainActivity activity;
     android.content.SharedPreferences preferences;
     String previousHome;
@@ -27,11 +28,38 @@ public class FullscreenInstrumentation extends Instrumentation {
     void load(String path) throws Exception {main(()->web.loadUrl("http://127.0.0.1:8765/"+path));Thread.sleep(1800);main(()->web.requestFocus());}
     boolean flag(String name) throws Exception {return (Boolean)get(name);}
     void nav(int value) throws Exception {main(()->invoke("setNav",new Class[]{int.class},value));}
-    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    void runMenuBenchmark(Bundle out) throws Exception {
+        preferences=(android.content.SharedPreferences)get("prefs");
+        Field homeKey=MainActivity.class.getDeclaredField("KEY_HOME");homeKey.setAccessible(true);String key=(String)homeKey.get(null);
+        previousHome=preferences.getString(key,null);preferences.edit().putString(key,"http://127.0.0.1:8765/").commit();
+        load("");Thread.sleep(500);
+        js("window.__menuStats={samples:[],mutations:0};new MutationObserver(function(records){window.__menuStats.mutations+=records.length}).observe(document.querySelector('#main-content'),{childList:true,subtree:true,attributes:true})");
+        for(int i=0;i<12;i++){
+            js("document.querySelector('[data-view=home]').click()");Thread.sleep(100);
+            js("document.querySelector('#main-content .gtv-tile').focus()");Thread.sleep(80);
+            js("window.__menuStats.mutations=0;window.__menuStart=performance.now();document.querySelector('[data-view=home]').focus();requestAnimationFrame(function(){requestAnimationFrame(function(){window.__menuStats.samples.push({ms:performance.now()-window.__menuStart,mutations:window.__menuStats.mutations})})})");
+            Thread.sleep(90);
+        }
+        results.append("MENU_OPEN ").append(js("JSON.stringify(window.__menuStats.samples)")).append('\n');
+        js("window.__menuStats.mutations=0;document.querySelector('[data-view=tv]').focus()");Thread.sleep(150);
+        if(assertMenu){
+            check(js("window.__menuStats.samples.every(function(s){return s.mutations===0})").equals("true"),"opening menu does not mutate channel catalog");
+            check(js("window.__menuStats.mutations===0").equals("true"),"moving focus through menu does not mount channel lists");
+            check(js("getComputedStyle(document.querySelector('.rail')).width==='250px'").equals("true"),"focused menu opens instantly with CSS");
+        }
+        results.append("FOCUS_ONLY ").append(js("JSON.stringify({mutations:window.__menuStats.mutations,title:document.querySelector('#main-content h1')?.textContent||'',cards:document.querySelectorAll('#main-content .gtv-tile').length})")).append('\n');
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);Thread.sleep(150);
+        if(assertMenu)check(js("document.querySelector('#main-content h1').textContent==='TV'").equals("true"),"right key selects TV and enters its catalog");
+        results.append("SELECT_TV ").append(js("JSON.stringify({title:document.querySelector('#main-content h1')?.textContent||'',cards:document.querySelectorAll('#main-content .gtv-tile').length})")).append('\n');
+        if(previousHome==null)preferences.edit().remove(key).commit();else preferences.edit().putString(key,previousHome).commit();preferences=null;
+        out.putString("stream",results.toString());finish(-1,out);
+    }
+    @Override public void onCreate(Bundle args){super.onCreate(args);menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));start();}
     @Override public void onStart(){Bundle out=new Bundle();try{
         Intent intent=new Intent(getTargetContext(),MainActivity.class);intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity=(MainActivity)startActivitySync(intent);web=(WebView)get("web");
         main(()->((android.os.Handler)get("ui")).removeCallbacks((Runnable)get("mediaWatch")));
+        if(menuBenchmark){runMenuBenchmark(out);return;}
         load("video.html");
         check(js("document.querySelector('video').readyState>=2").equals("true"),"silent video loaded");
         nav(0);
