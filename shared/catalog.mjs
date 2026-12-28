@@ -11,9 +11,21 @@ export function watchable(c){
  if(c.kind==='external'&&c.category==='vod')return c.playbackCheck?.anonymous===true&&c.playbackCheck?.played===true&&c.playbackCheck?.url===c.url&&Number.isFinite(Date.parse(c.playbackCheck?.checkedAt));
  return true;
 }
+// Provider IDs observed in the configured playlists and their official channel pages.
+// Keep this explicit: similar display names are insufficient evidence.
+const providerIdentity={
+ 'KR5100001TH':'official:KBS:tv:KBS NEWS 24',
+ 'KRBD2400001XD':'official:YTN:tv', 'YTN.kr':'official:YTN:tv',
+ 'KRBD1400001ED':'official:Yonhap:tv', 'YonhapNewsTV.kr':'official:Yonhap:tv'
+};
+const officialPages={
+ 'https://www.youtube.com/@ytnnews24/live':'official:YTN:tv',
+ 'https://www.yonhapnewstv.co.kr/live':'official:Yonhap:tv'
+};
 function identities(c){
  const keys=[c.url].filter(Boolean).map(value=>{try{const u=new URL(value);u.hash='';u.pathname=u.pathname.replace(/\/$/,'')||'/';return 'url:'+u.href;}catch{return 'url:'+value;}});
- if(c.iptv?.tvgId)keys.push('tvg:'+c.iptv.tvgId.replace(/@[^@]+$/,''));
+ if(c.iptv?.tvgId){const id=c.iptv.tvgId.replace(/@[^@]+$/,'');keys.push('tvg:'+id);if(providerIdentity[id])keys.push(providerIdentity[id]);}
+ if(officialPages[c.url])keys.push(officialPages[c.url]);
  const o=getOfficialChannel(c);
  if(o)keys.push(`official:${o.broadcaster}:${o.group}:${o.name}`);
  if(c.url===SOLO_PAGE)keys.push('official:SBS:tv:SBS Plus');

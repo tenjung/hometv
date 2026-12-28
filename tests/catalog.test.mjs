@@ -17,6 +17,9 @@ test('deduplicate exact URLs and official channels, never just titles',()=>{
  assert.equal(viewingCatalog([seeds[0],official]).length,1);
  const a={...c('ip-a'),kind:'iptv',iptv:{tvgId:'YTN.kr@SD'}},b={...c('ip-b'),kind:'iptv',iptv:{tvgId:'YTN.kr'}};
  assert.equal(viewingCatalog([a,b]).length,1);
+ const kbs=seeds.find(c=>c.id==='kbs-81');
+ assert.equal(viewingCatalog([kbs,{...a,iptv:{tvgId:'KR5100001TH'}}]).length,1);
+ assert.equal(viewingCatalog([seeds.find(c=>c.id==='yt-ytn'),a,b]).length,1);
 });
 test('legacy verified, landing pages and link collections cannot establish anonymous VOD playback',()=>{
  const vod={...c('vod'),category:'vod',verified:true};assert.equal(watchable(vod),false);
