@@ -2,7 +2,7 @@
 
 - Navigation: Home, TV (catalog live + IPTV source/group/EPG), Radio, External sites, Favorites, Settings. Search is on Home.
 - One viewing catalog controls home/search/favorites/recents/player switching and family channel API. Admin API retains original records/IDs. API envelopes are unchanged.
-- Login/subscription entries, SBS restricted/preview channels and iMBC desktop main-channel preview are excluded. External VOD requires a separate anonymous/played record bound to its exact URL and a valid check timestamp; legacy `verified` is insufficient. No external VOD currently has such evidence, so the UI displays an empty VOD notice.
+- External sites are limited to custom replay links; broadcaster, news and YouTube external pages are excluded along with login/subscription entries and SBS restricted/preview channels. External VOD requires a separate anonymous/played record bound to its exact URL and a valid check timestamp; legacy `verified` is insufficient. No external VOD currently has such evidence, so the UI displays an empty VOD notice.
 - Duplicate URLs ignore fragments/trailing slash; official catalog identity and IPTV tvg-id (quality suffix ignored) also merge duplicates. Titles alone do not merge channels.
 - Android external fullscreen saves/restores navigation mode independently for pseudo and native fullscreen. The native custom view receives touch events, with a root-level cursor overlay. Edge movement is clamped. Hidden-cursor wake consumes down/repeat/up. Pause/navigation cancel long press and in-progress touch.
 

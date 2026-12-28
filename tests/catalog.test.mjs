@@ -2,11 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {viewingCatalog,watchable,menuGroup,mainMenus} from '../shared/catalog.mjs';
 import {seeds} from '../shared/seeds.mjs';
-const c=(id,url='https://example.com/'+id)=>({id,url,title:'동일 이름',visible:true,kind:'external',category:'live'});
+const c=(id,url='https://example.com/'+id)=>({id,url,title:'동일 이름',visible:true,kind:'external',category:'vod',playbackCheck:{anonymous:true,played:true,url,checkedAt:'2026-12-28T00:00:00Z'}});
 test('main navigation consolidates TV and exposes external sites directly',()=>{
  assert.deepEqual(mainMenus.map(x=>x[1]),['홈','TV','라디오','외부 사이트','즐겨찾기']);
- assert.equal(menuGroup({...c('tv'),kind:'iptv'}),'tv');
- assert.equal(menuGroup(c('external')),'external');
+ assert.equal(menuGroup({...c('tv'),kind:'iptv',category:'live'}),'tv');
+ assert.equal(menuGroup({...c('external'),category:'vod'}),'external');
  assert.equal(menuGroup(seeds.find(c=>c.id==='kbs-21')),'radio');
 });
 test('deduplicate exact URLs and official channels, never just titles',()=>{
@@ -20,9 +20,10 @@ test('deduplicate exact URLs and official channels, never just titles',()=>{
  const kbs=seeds.find(c=>c.id==='kbs-81');
  assert.equal(viewingCatalog([kbs,{...a,iptv:{tvgId:'KR5100001TH'}}]).length,1);
  assert.equal(viewingCatalog([seeds.find(c=>c.id==='yt-ytn'),a,b]).length,1);
+ for(const id of ['ebs','kbs','ext-tvchosun','ext-jtbc','yt-ytn','yt-kbs'])assert.equal(watchable(seeds.find(c=>c.id===id)),false,id);
 });
 test('legacy verified, landing pages and link collections cannot establish anonymous VOD playback',()=>{
- const vod={...c('vod'),category:'vod',verified:true};assert.equal(watchable(vod),false);
+ const vod={...c('vod'),category:'vod',verified:true,playbackCheck:undefined};assert.equal(watchable(vod),false);
  const check={anonymous:true,played:true,url:vod.url,checkedAt:'2026-12-28T00:00:00Z'};
  assert.equal(watchable({...vod,playbackCheck:check}),true);
  assert.equal(watchable({...vod,playbackCheck:{...check,url:'https://other.test/'}}),false);

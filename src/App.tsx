@@ -88,8 +88,8 @@ function Hero({channel,lite=false}:{channel:Channel;lite?:boolean}){
 }
 
 // 외부 TV 메뉴의 분류. 예전 항목(분류 없음)은 표시 문구·종류로 나눈다.
-const EXTERNAL_GROUPS=['지상파 온에어','종편 · 뉴스 온에어','유튜브 뉴스 라이브','방송사 다시보기','OTT (로그인 필요)','기타 링크'];
-const externalGroup=(c:Channel)=>c.group||(c.badge==='공식'?(c.category==='vod'?'방송사 다시보기':'지상파 온에어'):'기타 링크');
+const EXTERNAL_GROUPS=['커스텀 다시보기'];
+const externalGroup=(c:Channel)=>c.group||'커스텀 다시보기';
 
 // Keep clock updates out of the catalog tree and stop them behind a player/dialog.
 function StatusBar({admin,onLogout,paused}:{admin:boolean;onLogout:()=>void;paused:boolean}){
@@ -193,7 +193,7 @@ export default function App(){
   :<>
    <div className="gtv-page-head"><h1>{navs.find(n=>n.id===view)?.name||'최근 이용'}</h1><p>{view==='tv'?everything.filter(c=>menuGroup(c)==='tv').length:filtered.length}개의 항목</p></div>
    {view==='radio'&&<div className="live-filters" role="group" aria-label="라디오 분류">{[['all','전체'],['kbs','KBS'],['sbs','SBS']].map(([id,label])=><button key={id} className={liveGroup===id?'selected':''} aria-pressed={liveGroup===id} onClick={()=>setLiveGroup(id)}>{label}</button>)}</div>}
-   {view==='tv'?<><div className="gtv-grid">{filtered.map(c=>tile(c,'wide'))}</div><IptvPage sources={iptvSources} allowedIds={everything.map(c=>c.id)} active={!active} render={(c,program)=>tile(c,'wide',program)}/></>:view==='external'?<div className="external-page"><p className="external-note">외부 사이트 목록입니다. 리모컨 <kbd>뒤로</kbd>로 집TV에 돌아올 수 있어요.</p>{!filtered.some(c=>c.category==='vod')&&<p className="external-note">비로그인 영상 재생이 확인된 다시보기 사이트가 없어요.</p>}{!filtered.length&&<p className="empty-state">비로그인 영상 재생이 확인된 사이트가 없어요.</p>}{[...EXTERNAL_GROUPS,...new Set(filtered.map(externalGroup))].filter((g,i,a)=>a.indexOf(g)===i).map(g=>{const items=filtered.filter(c=>externalGroup(c)===g);return items.length?<section className="gtv-row" key={g}><div className="gtv-row-head"><h2>{g}</h2></div><div className="gtv-grid">{items.map(c=>tile(c,'wide'))}</div></section>:null;})}</div>
+   {view==='tv'?<><div className="gtv-grid">{filtered.map(c=>tile(c,'wide'))}</div><IptvPage sources={iptvSources} allowedIds={everything.map(c=>c.id)} active={!active} render={(c,program)=>tile(c,'wide',program)}/></>:view==='external'?<div className="external-page"><p className="external-note">직접 등록한 커스텀 다시보기 사이트입니다. 리모컨 <kbd>뒤로</kbd>로 집TV에 돌아올 수 있어요.</p>{!filtered.some(c=>c.category==='vod')&&<p className="external-note">비로그인 영상 재생이 확인된 커스텀 다시보기 사이트가 없어요.</p>}{[...EXTERNAL_GROUPS,...new Set(filtered.map(externalGroup))].filter((g,i,a)=>a.indexOf(g)===i).map(g=>{const items=filtered.filter(c=>externalGroup(c)===g);return items.length?<section className="gtv-row" key={g}><div className="gtv-row-head"><h2>{g}</h2></div><div className="gtv-grid">{items.map(c=>tile(c,'wide'))}</div></section>:null;})}</div>
       :filtered.length?<div className="gtv-grid">{filtered.map(c=>tile(c,'wide'))}</div>
    :<div className="empty-state">{view==='favorites'?<Heart/>:view==='recent'?<Clock3/>:<Search/>}<h2>{query?'찾는 항목이 없어요':view==='favorites'?'좋아하는 방송을 담아보세요':view==='recent'?'아직 이용한 항목이 없어요':'등록된 항목이 없어요'}</h2><p>{query?'등록한 제목이나 설명으로 다시 검색해 주세요.':view==='favorites'?'시청 화면의 하트를 누르면 이곳에 모아드려요.':'홈에서 방송을 선택하거나 관리 화면에서 링크를 추가해 주세요.'}</p><button className="secondary" onClick={()=>navigate('home')}>홈으로</button></div>}
   </>}

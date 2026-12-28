@@ -6,6 +6,7 @@ export function watchable(c){
  let host='';try{host=new URL(c.url).hostname;}catch{return false;}
  // The iMBC desktop main channel ends its preview with a mandatory login.
  if(host==='onair.imbc.com'&&new URL(c.url).pathname==='/')return false;
+ if(c.kind==='external'&&(c.category!=='vod'||/(^|\.)(kbs\.co\.kr|sbs\.co\.kr|ebs\.co\.kr|imbc\.com|jtbc\.co\.kr|tvchosun\.com|mbn\.co\.kr|yonhapnewstv\.co\.kr|youtube\.com|youtu\.be)$/.test(host)))return false;
  if(/(^|\.)(wavve\.com|tving\.com)$/.test(host))return false;
  if((o&&o.mode!=='full')||c.access==='login'||c.access==='subscription'||/^ott-/.test(c.id)||/로그인.*필요|이용권.*필요/.test(c.group||''))return false;
  if(c.kind==='external'&&c.category==='vod')return c.playbackCheck?.anonymous===true&&c.playbackCheck?.played===true&&c.playbackCheck?.url===c.url&&Number.isFinite(Date.parse(c.playbackCheck?.checkedAt));
