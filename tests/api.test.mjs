@@ -8,6 +8,21 @@ function fixture(t){const DB=localDB(':memory:');t.after(()=>DB.close());const e
  const login=async(role='family')=>{const r=await call('/login','POST',{role,pin:role==='admin'?env.ADMIN_PIN:env.FAMILY_PIN});assert.equal(r.status,200);return r.cookie;};return {env,call,login};}
 const content={title:'테스트 채널',subtitle:'새 링크',category:'live',kind:'external',url:'https://example.com/watch',art:'custom',visible:true,order:10,description:'',alternatives:[]};
 
+test('external registration uses the external menu even with the old live default',async t=>{
+ const {call,login}=fixture(t),admin=await login('admin');
+ await call('/channels');
+ const created=await call('/admin/channels','POST',content,admin);
+ assert.equal(created.status,201);
+ assert.equal(created.body.channel.category,'vod');
+ assert.ok((await call('/channels')).body.channels.some(c=>c.id===created.body.channel.id));
+ const updated=await call('/admin/channels/'+created.body.channel.id,'PUT',{...created.body.channel,category:'live'},admin);
+ assert.equal(updated.status,200);
+ assert.equal(updated.body.channel.category,'vod');
+ assert.ok((await call('/channels')).body.channels.some(c=>c.id===created.body.channel.id));
+ const direct=validateChannel({...content,kind:'hls',permission:true});
+ assert.equal(direct.category,'live');
+});
+
 test('version 4 upgrade adds the drama directory without duplicating or overwriting existing links',async t=>{
  const {env,call,login}=fixture(t);
  const admin=await login('admin');
