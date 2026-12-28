@@ -9,16 +9,17 @@ function fixture(t){const DB=localDB(':memory:');t.after(()=>DB.close());const e
 const content={title:'테스트 채널',subtitle:'새 링크',category:'live',kind:'external',url:'https://example.com/watch',art:'custom',visible:true,order:10,description:'',alternatives:[]};
 
 test('version 4 upgrade adds the drama directory without duplicating or overwriting existing links',async t=>{
- const {env,call}=fixture(t);
+ const {env,call,login}=fixture(t);
+ const admin=await login('admin');
  await env.DB.batch([
   env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?)').bind('catalog_version','4'),
   env.DB.prepare('INSERT INTO channels (id,payload,revision,updated_at) VALUES (?,?,1,?)').bind('drama-links',JSON.stringify({...content,title:'내 주소월드',category:'vod',url:'https://wdwd18.com/bbs/ContentsList.php?idx=5'}),Date.now())
  ]);
- const first=(await call('/channels')).body.channels;
+ const first=(await call('/channels','GET',undefined,admin)).body.channels;
  assert.equal(first.length,2);
  assert.equal(first.find(c=>c.id==='drama-links').url,'https://wdwd18.com/bbs/ContentsList.php?idx=5');
  assert.equal(first.find(c=>c.id==='drama-yugiyu').url,'https://yugiyu8.com/drama');
- assert.equal((await call('/channels')).body.channels.length,2);
+ assert.equal((await call('/channels','GET',undefined,admin)).body.channels.length,2);
 });
 
 test('family view opens without a PIN while management still needs the admin PIN',async t=>{const {call,env}=fixture(t);const s=await call('/session');assert.equal(s.body.authenticated,true);assert.equal(s.body.admin,false);const list=await call('/channels');assert.equal(list.status,200);assert.ok(list.body.channels.length>0);assert.ok(list.body.channels.every(c=>c.visible));assert.equal((await call('/iptv')).status,200);for(const [path,method,payload] of [['/admin/channels','POST',content],['/admin/reports','GET'],['/admin/iptv','GET'],['/admin/pin','PUT',{role:'admin',pin:'111111',currentPin:'x'}]])assert.equal((await call(path,method,payload)).status,403,path);const r=await call('/login','POST',{role:'admin',pin:env.ADMIN_PIN});assert.equal(r.status,200);assert.match(r.headers.get('Set-Cookie'),/HttpOnly; SameSite=Strict/);assert.match(r.headers.get('Set-Cookie'),/Secure/);assert.equal(r.headers.get('Cache-Control'),'no-store');assert.equal((await call('/session','GET',undefined,r.cookie)).body.admin,true);});
@@ -38,3 +39,20 @@ test('tampered sessions never grant admin and oversized JSON is rejected',async 
 test('family and admin may share a PIN while sessions retain their selected role',async t=>{const {call,login}=fixture(t);const oldFamily=await login(),oldAdmin=await login('admin');assert.equal((await call('/admin/pin','PUT',{role:'family',pin:'629384',currentPin:'73825194'},oldAdmin)).status,200);const changed=await call('/admin/pin','PUT',{role:'admin',pin:'629384',currentPin:'73825194'},oldAdmin);assert.equal(changed.status,200);assert.equal((await call('/channels','GET',undefined,oldFamily)).status,200);assert.equal((await call('/admin/reports','GET',undefined,oldAdmin)).status,403);const family=await call('/login','POST',{role:'family',pin:'629384'}),admin=await call('/login','POST',{role:'admin',pin:'629384'});assert.equal(family.status,200);assert.equal(family.body.admin,false);assert.equal(admin.status,200);assert.equal(admin.body.admin,true);assert.equal((await call('/admin/reports','GET',undefined,family.cookie)).status,403);assert.equal((await call('/admin/reports','GET',undefined,admin.cookie)).status,200);});
 test('catalog upgrade adds new KBS channels once without restoring deleted seeds',async t=>{const {env,call,login}=fixture(t);const now=Date.now();await env.DB.batch([env.DB.prepare('INSERT INTO channels (id,payload,revision,updated_at) VALUES (?,?,1,?)').bind('kbs',JSON.stringify({title:'KBS 온에어',category:'live',kind:'external',url:'https://onair.kbs.co.kr/',visible:true,order:3,alternatives:[]}),now),env.DB.prepare("INSERT INTO settings (key,value) VALUES ('catalog_initialized','1')")]);const cookie=await login('admin');const list=(await call('/channels','GET',undefined,cookie)).body.channels;assert.equal(list.some(c=>c.id==='solo'),false);assert.equal(list.filter(c=>c.kind==='kbs-live').length,12);assert.ok(list.every(c=>!('since' in c)));const one=list.find(c=>c.id==='kbs-11');assert.equal((await call('/admin/channels/kbs-11','DELETE',{revision:one.revision},cookie)).status,200);assert.equal((await call('/channels','GET',undefined,cookie)).body.channels.some(c=>c.id==='kbs-11'),false);});
 test('KBS direct playback only accepts official catalog channel pages',()=>{const base={...content,kind:'kbs-live',permission:true};assert.throws(()=>validateChannel({...base,url:'https://example.com/live.m3u8'}));assert.throws(()=>validateChannel({...base,category:'vod',url:'https://onair.kbs.co.kr/index.html?sname=onair&stype=live&ch_code=11&ch_type=globalList'}));assert.equal(validateChannel({...base,url:'https://onair.kbs.co.kr/index.html?sname=onair&stype=live&ch_code=11&ch_type=globalList'}).kind,'kbs-live');});
+
+
+test('family catalog hides gated and unconfirmed VOD while admin retains records and IDs',async t=>{
+ const {call,login}=fixture(t),admin=await login('admin');
+ const before=(await call('/channels','GET',undefined,admin)).body.channels;
+ const family=(await call('/channels')).body.channels;
+ for(const id of ['sbs','ott-wavve','ott-tving','drama-links','kbs-vod']){
+  assert.ok(before.some(c=>c.id===id),id+' retained');assert.ok(!family.some(c=>c.id===id),id+' excluded');
+ }
+ const payload={...content,category:'vod',verified:true};
+ const created=(await call('/admin/channels','POST',payload,admin)).body.channel;
+ assert.ok(!(await call('/channels')).body.channels.some(c=>c.id===created.id));
+ const playbackCheck={anonymous:true,played:true,url:created.url,checkedAt:'2026-12-28T00:00:00Z'};
+ assert.equal((await call('/admin/channels/'+created.id,'PUT',{...created,playbackCheck},admin)).status,200);
+ assert.ok((await call('/channels')).body.channels.some(c=>c.id===created.id));
+ assert.throws(()=>validateChannel({...payload,playbackCheck:{...playbackCheck,url:'https://different.test'}}));
+});

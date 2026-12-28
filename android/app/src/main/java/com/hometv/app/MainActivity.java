@@ -101,6 +101,25 @@ public class MainActivity extends Activity {
     private String navScript = "";
     private float cx, cy;
     private long touchDownTime;
+    private int navBeforeCustom;
+    private boolean externalCustom, chromeBeforeCustom;
+    private boolean touchActive;
+    private View touchTarget;
+    private int pageGeneration;
+    private int confirmKey = -1;
+    private int confirmNav;
+    private boolean confirmHeld;
+    private String confirmUrl;
+    private final Runnable confirmLongPress = this::expandConfirmedPlayer;
+
+    private void expandConfirmedPlayer() {
+        if (confirmKey == -1 || customView != null || pseudoFs || !web.hasFocus()
+                || !String.valueOf(web.getUrl()).equals(confirmUrl)) return;
+        confirmHeld = true;
+        String call = "window.__homeTvFs.onAt(" + (cx / Math.max(1, web.getWidth())) + ","
+                + (cy / Math.max(1, web.getHeight())) + "," + (confirmNav == NAV_FOCUS) + ")";
+        enterPseudoFs(confirmUrl, call);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -355,6 +374,9 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                pageGeneration++;
+                cancelRemoteInput();
+                exitFullscreen();
                 pseudoFs = false;
                 barsHidden = false;
                 pageIsHome = isHome(url);
@@ -456,9 +478,24 @@ public class MainActivity extends Activity {
             @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
                 if (customView != null) { callback.onCustomViewHidden(); return; }
+                cancelRemoteInput();
+                externalCustom = tv && !isHome(String.valueOf(web.getUrl()));
+                navBeforeCustom = nav;
+                chromeBeforeCustom = chromeAutoHidden;
                 customView = view;
                 customCallback = callback;
                 root.addView(view, match());
+                if (externalCustom) {
+                    holder.removeView(cursor);
+                    root.addView(cursor, new FrameLayout.LayoutParams(dp(22), dp(22)));
+                    setNav(NAV_CURSOR);
+                    cx = root.getWidth() / 2f;
+                    cy = root.getHeight() / 2f;
+                    placeCursor();
+                    cursor.setAlpha(1f);
+                    lastKeyAt = SystemClock.uptimeMillis();
+                    view.requestFocus();
+                }
                 chrome.setVisibility(View.GONE);
                 hideSystemBars();
             }
@@ -496,9 +533,19 @@ public class MainActivity extends Activity {
 
     private void exitFullscreen() {
         if (customView == null) return;
+        cancelRemoteInput();
         root.removeView(customView);
+        if (externalCustom) {
+            root.removeView(cursor);
+            holder.addView(cursor, new FrameLayout.LayoutParams(dp(22), dp(22)));
+            setNav(navBeforeCustom);
+        }
         customView = null;
         chrome.setVisibility(View.VISIBLE);
+        if (externalCustom) {
+            if (chromeBeforeCustom) hideChrome(); else showChrome();
+        }
+        externalCustom = false;
         if (customCallback != null) customCallback.onCustomViewHidden();
         customCallback = null;
         web.requestFocus();
@@ -921,12 +968,14 @@ public class MainActivity extends Activity {
 
     private void moveCursor(int dx, int dy, int repeat) {
         float step = dp(10 + Math.min(repeat, 12) * 4);
-        float w = holder.getWidth(), h = holder.getHeight();
+        View surface = externalCustom ? customView : web;
+        float w = surface.getWidth(), h = surface.getHeight();
         float nx = cx + dx * step, ny = cy + dy * step;
         boolean edgeX = nx < 0 || nx > w - 1, edgeY = ny < 0 || ny > h - 1;
         cx = Math.max(0, Math.min(w - 1, nx));
         cy = Math.max(0, Math.min(h - 1, ny));
         placeCursor();
+        if (externalFullscreen()) return;
         if (edgeY && dy < 0 && !web.canScrollVertically(-1)) {
             focusToolbar();
             return;
@@ -956,12 +1005,29 @@ public class MainActivity extends Activity {
         ev.recycle();
     }
 
+    private boolean externalFullscreen() {
+        return tv && !isHome(String.valueOf(web.getUrl())) && (pseudoFs || externalCustom);
+    }
+
+    private void cancelRemoteInput() {
+        ui.removeCallbacks(confirmLongPress);
+        if (confirmKey != -1) swallowUp = confirmKey;
+        confirmKey = -1;
+        confirmHeld = false;
+        if (touchActive) touch(MotionEvent.ACTION_CANCEL);
+    }
+
     private void touch(int action) {
         long t = SystemClock.uptimeMillis();
-        if (action == MotionEvent.ACTION_DOWN) touchDownTime = t;
+        if (action == MotionEvent.ACTION_DOWN) {
+            touchDownTime = t;
+            touchTarget = externalCustom ? customView : web;
+            touchActive = true;
+        } else if (!touchActive) return;
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touchActive = false;
         MotionEvent ev = MotionEvent.obtain(touchDownTime, t, action, cx, cy, 0);
         ev.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-        web.dispatchTouchEvent(ev);
+        touchTarget.dispatchTouchEvent(ev);
         ev.recycle();
     }
 
@@ -972,23 +1038,23 @@ public class MainActivity extends Activity {
         boolean keyDown = e.getAction() == KeyEvent.ACTION_DOWN;
         // 막대·커서가 숨어 있을 때 첫 방향키·확인은 "보이기"만 한다(바로 일시정지·클릭되지 않게). 뗄 때 신호도 같이 삼킨다.
         if (keyDown && e.getRepeatCount() == 0 && isRevealKey(k)
-                && (barsHidden || (chromeAutoHidden && cursorOn && cursor.getAlpha() == 0f))) {
+                && (barsHidden || ((chromeAutoHidden || externalFullscreen()) && cursorOn && cursor.getAlpha() == 0f))) {
             lastKeyAt = SystemClock.uptimeMillis();
             if (barsHidden) setBars(false);
             cursor.setAlpha(1f);
             swallowUp = k;
             return true;
         }
-        if (!keyDown && swallowUp == k) {
-            swallowUp = -1;
+        if (swallowUp == k) {
+            if (!keyDown) swallowUp = -1;
             return true;
         }
         lastKeyAt = SystemClock.uptimeMillis();
-        if (chromeAutoHidden) cursor.setAlpha(1f);
+        if (chromeAutoHidden || externalFullscreen()) cursor.setAlpha(1f);
         if (barsHidden && keyDown) setBars(false);
         // 뒤로 길게 누르기 = 메뉴(주소창·리모컨 방식·업데이트). 메뉴 버튼 없는 리모컨용.
         if (k == KeyEvent.KEYCODE_BACK) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 1 && customView == null) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 1 && customView == null && !pseudoFs) {
                 backLongPressed = true;
                 showMenu();
                 return true;
@@ -1006,6 +1072,31 @@ public class MainActivity extends Activity {
             if (e.getAction() == KeyEvent.ACTION_UP) onBackPressed();
             return true;
         }
+        // 외부 사이트의 확인: 짧은 클릭은 뗄 때, 길게 누르기는 플레이어 확대.
+        boolean centerKey = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        if (confirmKey == k) {
+            if (e.getAction() == KeyEvent.ACTION_UP) {
+                ui.removeCallbacks(confirmLongPress);
+                boolean click = !confirmHeld && !e.isCanceled() && web.hasFocus()
+                        && confirmNav == nav && String.valueOf(web.getUrl()).equals(confirmUrl);
+                confirmKey = -1;
+                if (click) {
+                    if (confirmNav == NAV_FOCUS) navKey("enter");
+                    else { touch(MotionEvent.ACTION_DOWN); touch(MotionEvent.ACTION_UP); }
+                }
+            }
+            return true;
+        }
+        if (centerKey && keyDown && e.getRepeatCount() == 0 && tv && !typing
+                && customView == null && !pseudoFs && web.hasFocus()
+                && (nav == NAV_CURSOR || nav == NAV_FOCUS) && !isHome(String.valueOf(web.getUrl()))) {
+            confirmKey = k;
+            confirmNav = nav;
+            confirmUrl = String.valueOf(web.getUrl());
+            confirmHeld = false;
+            ui.postDelayed(confirmLongPress, 650);
+            return true;
+        }
         if (nav == NAV_FOCUS && customView == null && web.hasFocus()) {
             int code = e.getKeyCode();
             boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
@@ -1021,7 +1112,7 @@ public class MainActivity extends Activity {
                 return true;
             }
         }
-        if (cursorOn && customView == null && web.hasFocus()) {
+        if (cursorOn && (externalCustom || customView == null && web.hasFocus())) {
             int code = e.getKeyCode();
             boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
             switch (code) {
@@ -1041,7 +1132,7 @@ public class MainActivity extends Activity {
                 case KeyEvent.KEYCODE_ENTER:
                 case KeyEvent.KEYCODE_NUMPAD_ENTER:
                     if (down && e.getRepeatCount() == 0) touch(MotionEvent.ACTION_DOWN);
-                    else if (!down) touch(MotionEvent.ACTION_UP);
+                    else if (!down) touch(e.isCanceled() ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP);
                     return true;
                 default:
                     break;
@@ -1057,6 +1148,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        cancelRemoteInput();
         if (customView != null) {
             exitFullscreen();
         } else if (pseudoFs) {
@@ -1146,13 +1238,11 @@ public class MainActivity extends Activity {
         boolean quiet = SystemClock.uptimeMillis() - lastKeyAt > CHROME_IDLE_MS;
         if (playing && quiet && fullscreen && !barsHidden) setBars(true);
         else if ((!playing || !fullscreen) && barsHidden) setBars(false);
-        if (customView != null) {
-            if (chromeAutoHidden) showChrome();
-            return;
-        }
+        if (externalFullscreen() && quiet) cursor.setAlpha(0f);
+        if (customView != null) return;
         playingTicks = playing ? playingTicks + 1 : 0;
         // 1~2초 이상 계속 재생되면 자동 전체화면(같은 페이지에서 뒤로로 빠져나온 뒤에는 다시 하지 않는다).
-        if (playingTicks >= 2 && !pseudoFs && tv && prefs.getBoolean(KEY_AUTOFS, true) && !fsScript.isEmpty()
+        if (playingTicks >= 2 && confirmKey == -1 && !pseudoFs && tv && prefs.getBoolean(KEY_AUTOFS, true) && !fsScript.isEmpty()
                 && !url.equals(fsDoneUrl) && SystemClock.uptimeMillis() > fsRetryAt && !address.hasFocus()) {
             enterPseudoFs(url);
         }
@@ -1248,25 +1338,36 @@ public class MainActivity extends Activity {
 
     /** 페이지에서 가장 큰 영상(또는 플레이어 iframe)을 화면 전체로 키우고, 커서 모드로 바꾼다(커서는 키를 누르면 보임). */
     private void enterPseudoFs(String url) {
+        enterPseudoFs(url, "window.__homeTvFs.on()");
+    }
+
+    private void enterPseudoFs(String url, String call) {
+        if (!tv || isHome(url) || customView != null || pseudoFs) return;
+        int generation = pageGeneration;
         fsRetryAt = SystemClock.uptimeMillis() + 5000;
-        web.evaluateJavascript("window.__homeTvStrict=" + barsInAllFrames + ";" + fsScript + ";window.__homeTvFs.on()", result -> {
+        web.evaluateJavascript("window.__homeTvStrict=" + barsInAllFrames + ";" + fsScript + ";" + call, result -> {
             String r = result == null ? "" : result.replace("\"", "");
-            if (!r.equals("on") || !url.equals(String.valueOf(web.getUrl()))) return;
+            if (!r.equals("on") || generation != pageGeneration || !url.equals(String.valueOf(web.getUrl()))) return;
             pseudoFs = true;
             fsDoneUrl = url;
-            navBeforeFs = nav == NAV_OFF ? NAV_FOCUS : nav;
+            navBeforeFs = nav;
+            cancelRemoteInput();
             hideChrome();
+            web.requestFocus();
             web.post(() -> {
+                if (!pseudoFs || generation != pageGeneration || customView != null) return;
                 cx = holder.getWidth() / 2f;
                 cy = holder.getHeight() / 2f;
                 setNav(NAV_CURSOR);
-                cursor.setAlpha(0f);
+                cursor.setAlpha(1f);
+                lastKeyAt = SystemClock.uptimeMillis();
             });
             Toast.makeText(this, "전체화면으로 봐요. 뒤로 버튼을 누르면 원래 화면으로 돌아가요.", Toast.LENGTH_SHORT).show();
         });
     }
 
     private void exitPseudoFs() {
+        cancelRemoteInput();
         pseudoFs = false;
         web.evaluateJavascript("window.__homeTvFs&&window.__homeTvFs.off()", null);
         setNav(navBeforeFs);
@@ -1292,6 +1393,8 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         ui.removeCallbacks(mediaWatch);
+        pageGeneration++;
+        cancelRemoteInput();
         CookieManager.getInstance().flush();
         web.onPause();
     }

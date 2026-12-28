@@ -51,9 +51,9 @@
     el.style.cssText += ';' + css;
   }
 
-  function on() {
+  function on(selected) {
     if (target) return 'already';
-    var el = pick();
+    var el = selected || pick();
     if (!el) return 'none';
     target = el;
     keep(el, 'position:fixed !important;left:0 !important;top:0 !important;right:auto !important;bottom:auto !important;' +
@@ -83,5 +83,22 @@
     return had ? 'off' : 'none';
   }
 
-  window.__homeTvFs = { on: on, off: off, active: function () { return !!target; } };
+  // 커서 아래(또는 자동 이동으로 선택한) 플레이어만 확대한다.
+  function onAt(x, y, focused) {
+    var el = focused && window.__tvnav ? window.__tvnav.current() : document.elementFromPoint(x * innerWidth, y * innerHeight);
+    var px = x * innerWidth, py = y * innerHeight;
+    if (focused && el) { var r = el.getBoundingClientRect(); px = r.left + r.width / 2; py = r.top + r.height / 2; }
+    for (var parent = el; parent && parent !== document.body && parent !== document.documentElement; parent = parent.parentElement) {
+      var list = /^(VIDEO|IFRAME)$/.test(parent.tagName) ? [parent] : parent.querySelectorAll('video,iframe');
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i], rect = v.getBoundingClientRect();
+        if (px < rect.left || px > rect.right || py < rect.top || py > rect.bottom || !area(v)) continue;
+        if (v.tagName === 'VIDEO' && (v.paused || v.ended)) continue;
+        return on(v);
+      }
+    }
+    return 'none';
+  }
+
+  window.__homeTvFs = { on: on, onAt: onAt, off: off, active: function () { return !!target; } };
 })();

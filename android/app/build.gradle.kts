@@ -18,10 +18,11 @@ android {
 
     defaultConfig {
         applicationId = "com.hometv.app"
+        testInstrumentationRunner = "com.hometv.app.FullscreenInstrumentation"
         minSdk = 24
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.11"
+        versionCode = 13
+        versionName = "1.12"
         buildConfigField("String", "UPDATE_REPO", "\"tenjung/hometv\"")
     }
 
@@ -41,6 +42,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (keystorePath != null) signingConfig = signingConfigs.getByName("hometv")
+        }
         release {
             isMinifyEnabled = false
             signingConfig = if (keystorePath != null) signingConfigs.getByName("hometv") else signingConfigs.getByName("debug")

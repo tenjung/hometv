@@ -49,10 +49,10 @@ export function ProgramLine({list,now,compact=false}:{list?:Program[];now:number
 }
 
 // IPTV 탭: 소스·분류 고르기 + 채널 격자(지금 방송 표시)
-export function IptvPage({sources,render,active=true}:{sources:IptvSource[];render:(c:Channel,program:React.ReactNode)=>React.ReactNode;active?:boolean}){
+export function IptvPage({sources,render,active=true,allowedIds}:{allowedIds?:string[];sources:IptvSource[];render:(c:Channel,program:React.ReactNode)=>React.ReactNode;active?:boolean}){
  const [sourceId,setSourceId]=useState(sources[0]?.id||''),[group,setGroup]=useState(''),[limit,setLimit]=useState(120);
  const source=sources.find(s=>s.id===sourceId)||sources[0];
- const all=useMemo(()=>source?iptvChannels([source]):[],[source]);
+ const all=useMemo(()=>source?iptvChannels([source]).filter(c=>!allowedIds||allowedIds.includes(c.id)):[],[source,allowedIds]);
  const groups=useMemo(()=>{const m=new Map<string,number>();for(const c of all){const g=c.iptv?.group||'기타';m.set(g,(m.get(g)||0)+1);}return [...m.entries()];},[all]);
  const shown=useMemo(()=>all.filter(c=>!group||(c.iptv?.group||'기타')===group),[all,group]);
  const visible=shown.slice(0,limit);

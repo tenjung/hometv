@@ -1,3 +1,4 @@
+import {viewingCatalog} from '../shared/catalog.mjs';
 import { seeds } from '../shared/seeds.mjs';
 import { SOLO_PAGE, getSbsChannel, getKbsChannel } from '../shared/playback.mjs';
 import { familyIptv, familyEpg, handleIptvAdmin, resolveStream } from './iptv.mjs';
@@ -60,7 +61,14 @@ export function validateChannel(input) {
   if(input.kind!=='external'&&input.permission!==true)fail('내부 재생이 허용된 영상인지 확인해 주세요.');
   const alternatives=input.alternatives??[];
   if(!Array.isArray(alternatives)||alternatives.length>3)fail('대체 경로는 3개까지 등록할 수 있습니다.');
-  return {title:text(input.title,'제목',100),subtitle:text(input.subtitle||'','짧은 설명',150,false),description:text(input.description||'','설명',1200,false),category:input.category,kind:input.kind,url:safeUrl(input.url),originalUrl:safeUrl(input.originalUrl||input.url),art:['solo','sbs','kbs','ebs','mbc','drama','sample','custom'].includes(input.art)?input.art:'custom',badge:text(input.badge||'','표시 문구',20,false),verified:input.verified===true,visible:input.visible!==false,order:Number.isFinite(input.order)?Math.max(0,Math.min(9999,Math.trunc(input.order))):100,permission:input.permission===true,group:text(input.group||'','외부 TV 분류',30,false),alternatives:alternatives.map(a=>({title:text(a.title,'대체 경로 이름',50),url:safeUrl(a.url)}))};
+  const access=['free','login','subscription'].includes(input.access)?input.access:undefined;
+  let playbackCheck;
+  if(input.playbackCheck){
+    const p=input.playbackCheck;
+    if(p.anonymous!==true||p.played!==true||p.url!==input.url||typeof p.checkedAt!=='string'||!Number.isFinite(Date.parse(p.checkedAt)))fail('비로그인 재생 확인 기록을 확인해 주세요.');
+    playbackCheck={anonymous:true,played:true,url:safeUrl(p.url),checkedAt:p.checkedAt};
+  }
+  return {...(access?{access}:{}),...(playbackCheck?{playbackCheck}:{}),title:text(input.title,'제목',100),subtitle:text(input.subtitle||'','짧은 설명',150,false),description:text(input.description||'','설명',1200,false),category:input.category,kind:input.kind,url:safeUrl(input.url),originalUrl:safeUrl(input.originalUrl||input.url),art:['solo','sbs','kbs','ebs','mbc','drama','sample','custom'].includes(input.art)?input.art:'custom',badge:text(input.badge||'','표시 문구',20,false),verified:input.verified===true,visible:input.visible!==false,order:Number.isFinite(input.order)?Math.max(0,Math.min(9999,Math.trunc(input.order))):100,permission:input.permission===true,group:text(input.group||'','외부 TV 분류',30,false),alternatives:alternatives.map(a=>({title:text(a.title,'대체 경로 이름',50),url:safeUrl(a.url)}))};
 }
 // 초기 목록은 버전별로 한 번씩만 추가한다. 이미 추가된 뒤 관리자가 삭제한 항목은 다시 만들지 않는다.
 const CATALOG_VERSION=5;
@@ -73,7 +81,8 @@ async function seed(db) {
 async function list(db,admin) {
   await seed(db);
   const {results}=await db.prepare('SELECT id,payload,revision FROM channels').all();
-  return results.map(r=>({...JSON.parse(r.payload),id:r.id,revision:r.revision})).filter(c=>admin||c.visible).sort((a,b)=>a.order-b.order||a.title.localeCompare(b.title,'ko'));
+  const channels=results.map(r=>({...JSON.parse(r.payload),id:r.id,revision:r.revision})).sort((a,b)=>a.order-b.order||a.title.localeCompare(b.title,'ko'));
+  return admin?channels:viewingCatalog(channels);
 }
 export async function handleApi(request,env) {
  try {
