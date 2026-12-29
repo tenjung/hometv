@@ -108,26 +108,43 @@ export default function App(){
  useRemoteNavigation();
  const [liveGroup,setLiveGroup]=useState('all');
  const [session,setSession]=useState<Session|null>(null),[initialError,setInitialError]=useState(''),[channels,setChannels]=useState<Channel[]>([]),[loading,setLoading]=useState(false),[catalogError,setCatalogError]=useState('');
- const [view,setView]=useState<View>('home'),[query,setQuery]=useState(''),[layer,setLayer]=useState<Layer>(null),[toast,setToast]=useState('');
+ const [view,setView]=useState<View>(()=>navs.some(n=>n.id===history.state?.view)?history.state.view:'home'),[query,setQuery]=useState(''),[layer,setLayer]=useState<Layer>(null),[toast,setToast]=useState('');
  const [favorites,setFavorites]=useStored<string[]>('hometv-favorites',[]),[recent,setRecent]=useStored<string[]>('hometv-recent',[]),[tv,setTv]=useStored<boolean>('hometv-tv',/Android.*(TV|BRAVIA|AFT|SHIELD)|GoogleTV/i.test(navigator.userAgent));
  const lite=isTvDevice()||tv;
  const [iptvSources,setIptvSources]=useState<IptvSource[]>([]);
  async function load(){setLoading(true);setCatalogError('');try{const data=await api<{channels:Channel[]}>('/channels');setChannels(data.channels);api<{sources:IptvSource[]}>('/iptv').then(d=>setIptvSources(d.sources)).catch(()=>{});}catch(e){setCatalogError((e as Error).message);}finally{setLoading(false);}}
  useEffect(()=>{api<Session>('/session').then(setSession).catch(e=>setInitialError(e.message));const expired=()=>{setSession({authenticated:true,admin:false});setLayer(null);};window.addEventListener('session-expired',expired);return()=>window.removeEventListener('session-expired',expired);},[]);
  useEffect(()=>{if(session?.authenticated)void load();},[session?.authenticated,session?.admin]);
- // 첫 리모컨 입력이 검색으로 가지 않도록 홈 메뉴에서 시작한다.
- useEffect(()=>{if(session?.authenticated)document.querySelector<HTMLElement>('.rail-item[data-view="home"]')?.focus({preventScroll:true});},[session?.authenticated]);
+ // 외부 페이지에서 돌아온 경우 목록의 선택 위치를 복구한다.
+ const restoreCatalog=useRef(!!history.state?.returnToCatalog);
+ useEffect(()=>{if(!session?.authenticated)return;if(restoreCatalog.current)return;focusRail();},[session?.authenticated]);
+ useEffect(()=>{
+  if(!restoreCatalog.current||!session?.authenticated||!channels.length)return;
+  restoreCatalog.current=false;
+  restoreCatalogFocus();
+ },[session?.authenticated,channels]);
+ function restoreCatalogFocus(){
+  const id=history.state?.channelId;
+  const target=Array.from(document.querySelectorAll<HTMLElement>('#main-content [data-channel-id]')).find(el=>el.dataset.channelId===id);
+  (target||document.querySelector<HTMLElement>('#main-content .gtv-tile')||document.getElementById('main-content'))?.focus({preventScroll:true});
+  window.scrollTo(0,history.state?.scrollY||0);
+ }
+ useEffect(()=>{
+  const returned=(e:PageTransitionEvent)=>{if(e.persisted&&history.state?.returnToCatalog){setLayer(null);requestAnimationFrame(restoreCatalogFocus);}};
+  window.addEventListener('pageshow',returned);return()=>window.removeEventListener('pageshow',returned);
+ },[]);
+ useEffect(()=>{history.replaceState({...history.state,view},'');},[view]);
  useEffect(()=>{const tick=()=>{if(document.visibilityState==='visible'&&session?.authenticated)void load();};window.addEventListener('focus',tick);document.addEventListener('visibilitychange',tick);return()=>{window.removeEventListener('focus',tick);document.removeEventListener('visibilitychange',tick);};},[session?.authenticated]);
  useEffect(()=>{document.documentElement.classList.toggle('tv-mode',tv);},[tv]);
  useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(''),3500);return()=>clearTimeout(timer);},[toast]);
  // 리모컨 뒤로가기: 목록(오른쪽 내용)에 초점이 들어가면 히스토리를 한 칸('#browse') 쌓아 두고,
  // 뒤로가기로 그 칸이 빠지면 왼쪽 메뉴로 초점을 옮긴다. 메뉴에서 한 번 더 뒤로 하면 앱/브라우저 뒤로가기.
- const browseEntry=useRef(false);
- function enterBrowse(){if(browseEntry.current||layer)return;browseEntry.current=true;history.pushState({hometv:true,browse:true},'','#browse');}
+ const browseEntry=useRef(!!history.state?.browse);
+ function enterBrowse(){if(browseEntry.current||layer)return;browseEntry.current=true;history.pushState({...history.state,hometv:true,browse:true},'','#browse');}
  function leaveBrowse(){if(browseEntry.current&&history.state?.browse&&!layer){browseEntry.current=false;history.back();}}
  function focusRail(){const item=document.querySelector<HTMLElement>('.rail .rail-item.active')||document.querySelector<HTMLElement>('.rail .rail-item');item?.focus();}
  useEffect(()=>{const pop=()=>{if(browseEntry.current&&!history.state?.browse){browseEntry.current=false;setLayer(null);setTimeout(focusRail,0);return;}if(location.hash==='#watch'||location.hash==='#watch-panel')return;setLayer(null);};window.addEventListener('popstate',pop);const back=(e:KeyboardEvent)=>{if(['BrowserBack','GoBack'].includes(e.key)&&layer){e.preventDefault();if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{});else history.back();}};window.addEventListener('keydown',back);return()=>{window.removeEventListener('popstate',pop);window.removeEventListener('keydown',back);};},[layer]);
- function open(next:NonNullable<Layer>){history.pushState({hometv:true},'',`#${next.type}`);setLayer(next);}
+ function open(next:NonNullable<Layer>){history.pushState({...history.state,hometv:true,browse:false,returnToCatalog:false,channelId:next.type==='watch'?next.id:undefined},'',`#${next.type}`);setLayer(next);}
  function close(){if(history.state?.hometv)history.back();else setLayer(null);}
  function favorite(id:string){setFavorites(list=>list.includes(id)?list.filter(x=>x!==id):[...list,id]);}
  function markRecent(id:string){setRecent(list=>[id,...list.filter(x=>x!==id)].slice(0,24));}
@@ -139,7 +156,7 @@ export default function App(){
  const [featured,setFeatured]=useState('');
  function navigate(next:View){if(next===view)return;setView(next);setQuery('');setLiveGroup('all');window.scrollTo({top:0});}
  // 메뉴에서 확인·▶: 오른쪽 내용의 첫 항목으로 초점을 옮긴다.
- function enterContent(){requestAnimationFrame(()=>{const first=document.querySelector<HTMLElement>('#main-content input, #main-content .live-filters button.selected, #main-content .gtv-tile, #main-content button');first?.focus();});}
+ function enterContent(){requestAnimationFrame(()=>{const first=document.querySelector<HTMLElement>('#main-content input, #main-content .live-filters button.selected, #main-content .gtv-tile, #main-content button');(first||document.getElementById('main-content'))?.focus();});}
  const pick=(ids:string[])=>ids.map(id=>everything.find(c=>c.id===id)).filter((c):c is Channel=>!!c);
  const favoriteRow=pick(favorites),recentRow=pick(recent).slice(0,12);
  const continueRow=pick([...favorites,...recent.filter(id=>!favorites.includes(id))]).slice(0,12);
@@ -163,7 +180,7 @@ export default function App(){
  }
  // 시청 화면 오른쪽 목록: 같은 분류의 채널끼리 묶는다.
  function relatedFor(c:Channel){if(c.iptv){const {sourceId,group}=c.iptv;return everything.filter(x=>x.iptv?.sourceId===sourceId&&x.iptv.group===group);}const o=getOfficialChannel(c);return visible.filter(x=>{if(x.category!==c.category)return false;const p=getOfficialChannel(x);return o?p?.broadcaster===o.broadcaster&&p.group===o.group:!p;});}
- function switchChannel(id:string){const c=everything.find(x=>x.id===id);if(!c)return;if(c&&isSbsLogin(c)){markRecent(id);external(c.originalUrl||c.url);return;}history.replaceState(history.state,'','#watch');setLayer({type:'watch',id});}
+ function switchChannel(id:string){const c=everything.find(x=>x.id===id);if(!c)return;if(c&&isSbsLogin(c)){markRecent(id);external(c.originalUrl||c.url);return;}history.replaceState({...history.state,channelId:id},'','#watch');setLayer({type:'watch',id});}
  async function logout(){try{await api('/logout',{method:'POST',body:'{}'});setSession({authenticated:true,admin:false});setToast('관리자 접속을 마쳤어요.');}catch(e){setToast((e as Error).message);}}
  const active=layer?.type==='watch'?everything.find(c=>c.id===layer.id):null;
  if(!session)return <div className="boot"><Brand/>{initialError?<><p role="alert">{initialError}</p><button className="secondary" onClick={()=>location.reload()}>다시 불러오기</button></>:<LoaderCircle className="spin" size={28}/>}</div>;
@@ -177,7 +194,7 @@ export default function App(){
  </nav>
  <div className="rail-dim" aria-hidden="true" hidden={!!active}/>
  <StatusBar admin={session.admin} onLogout={logout} paused={!!layer}/>
- <main className="gtv-main" id="main-content" onFocus={enterBrowse} hidden={!!active}>
+ <main className="gtv-main" id="main-content" tabIndex={-1} onFocus={enterBrowse} hidden={!!active}>
   {catalogError?<div className="empty-state"><Wifi/><h2>목록을 불러오지 못했어요</h2><p role="alert">{catalogError}</p><button className="secondary" onClick={load}>다시 시도</button></div>
   :loading&&channels.length===0?<div className="empty-state"><LoaderCircle className="spin"/><p>우리집 TV를 준비하고 있어요.</p></div>
   :isHome?<>

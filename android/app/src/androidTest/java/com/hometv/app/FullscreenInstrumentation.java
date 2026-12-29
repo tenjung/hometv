@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 
 /** Runs against local silent-video fixtures; no production catalog or device preferences are changed. */
 public class FullscreenInstrumentation extends Instrumentation {
-    private boolean menuBenchmark, assertMenu, cursorBenchmark, cursorChecks, doubleConfirmChecks;
+    private boolean navigationChecks, menuBenchmark, assertMenu, cursorBenchmark, cursorChecks, doubleConfirmChecks;
     MainActivity activity;
     android.content.SharedPreferences preferences;
     String previousHome;
@@ -28,6 +28,46 @@ public class FullscreenInstrumentation extends Instrumentation {
     void load(String path) throws Exception {main(()->web.loadUrl("http://127.0.0.1:8765/"+path));Thread.sleep(1800);main(()->web.requestFocus());}
     boolean flag(String name) throws Exception {return (Boolean)get(name);}
     void nav(int value) throws Exception {main(()->invoke("setNav",new Class[]{int.class},value));}
+    void runNavigationChecks(Bundle out) throws Exception {
+        preferences=(android.content.SharedPreferences)get("prefs");
+        String homeKey="server_url";
+        previousHome=preferences.getString(homeKey,null);
+        preferences.edit().putString(homeKey,"http://127.0.0.1:8765/").commit();
+        main(()->invoke("configureViewport",new Class[]{}));
+        load("");
+        check(js("innerWidth<1280").equals("true"),"HomeTV retains its original viewport");
+        js("document.querySelector('[data-view=external]').click()");Thread.sleep(400);
+        check(js("document.querySelector('#main-content h1').textContent==='외부 사이트'").equals("true"),"external menu selected");
+        check(js("getComputedStyle(document.querySelector('.rail')).width==='84px'").equals("true"),"entering catalog closes menu");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(250);
+        results.append("BEFORE_EXTERNAL ").append(js("JSON.stringify({url:location.href,state:history.state})")).append("\n");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(2200);
+        main(()->{android.webkit.WebBackForwardList list=web.copyBackForwardList();for(int i=0;i<list.getSize();i++)results.append("HISTORY ").append(i).append(" ").append(list.getItemAtIndex(i).getUrl()).append("\n");});
+        results.append("BEFORE_BACK ").append(js("JSON.stringify({url:location.href,state:history.state})")).append("\n");
+        main(()->web.goBack());Thread.sleep(2200);
+        results.append("AFTER_BACK ").append(js("JSON.stringify({url:location.href,state:history.state,title:document.querySelector('#main-content h1')?.textContent,dialog:!!document.querySelector('dialog[open]')})")).append("\n");
+        check(js("document.querySelector('#main-content h1')?.textContent==='외부 사이트'&&!document.querySelector('dialog[open]')").equals("true"),"native Back from external site returns directly to external catalog");
+        check(js("document.activeElement.dataset.channelId==='fixture-external'").equals("true"),"return restores selected external tile");
+        main(()->web.reload());Thread.sleep(2000);
+        check(js("document.querySelector('#main-content h1')?.textContent==='외부 사이트'").equals("true"),"reload preserves external menu selection");
+        js("document.querySelector('[data-view=external]').focus()");Thread.sleep(150);
+        check(js("getComputedStyle(document.querySelector('.rail')).width==='250px'").equals("true"),"remote focus opens menu");
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);Thread.sleep(250);
+        check(js("getComputedStyle(document.querySelector('.rail')).width==='84px'").equals("true"),"Right enters content and closes menu");
+        js("document.querySelector('[data-view=favorites]').click()");Thread.sleep(250);
+        check(js("!!document.activeElement.closest('#main-content')&&getComputedStyle(document.querySelector('.rail')).width==='84px'").equals("true"),"empty menu content receives focus and closes menu");
+        main(()->web.loadUrl("http://localhost:8765/video.html"));Thread.sleep(2000);
+        check(js("innerWidth>=1279&&innerWidth<=1281").equals("true"),"external TV page uses 1280 CSS pixel viewport");
+        js("document.querySelector('meta[name=viewport]').content='width=device-width, initial-scale=1'");Thread.sleep(200);
+        check(js("innerWidth>=1279&&innerWidth<=1281").equals("true"),"site viewport rewrites retain TV width");
+        check(js("document.querySelector('video').readyState>=2").equals("true"),"video still loads with wider viewport");
+        main(()->web.loadUrl("http://localhost:8765/iframe.html"));Thread.sleep(2000);
+        check(js("document.querySelector('iframe').contentDocument.querySelector('meta[name=viewport]').content==='width=device-width'").equals("true"),"embedded player viewport is unchanged");
+        load("");check(js("innerWidth<1280").equals("true"),"Back to HomeTV does not retain external page scale");
+        if(previousHome==null)preferences.edit().remove(homeKey).commit();else preferences.edit().putString(homeKey,previousHome).commit();preferences=null;
+        main(()->invoke("configureViewport",new Class[]{}));
+        out.putString("stream",results.toString());finish(-1,out);
+    }
     void runMenuBenchmark(Bundle out) throws Exception {
         preferences=(android.content.SharedPreferences)get("prefs");
         Field homeKey=MainActivity.class.getDeclaredField("KEY_HOME");homeKey.setAccessible(true);String key=(String)homeKey.get(null);
@@ -193,11 +233,12 @@ public class FullscreenInstrumentation extends Instrumentation {
         check(!flag("pseudoFs")&&js("!__homeTvFs.active()&&clicks===0").equals("true"),"canceled async expansion rolls back only its own player");
         out.putString("stream",results.toString());finish(-1,out);
     }
-    @Override public void onCreate(Bundle args){super.onCreate(args);menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));cursorBenchmark=args!=null&&"true".equals(args.getString("cursorBenchmark"));cursorChecks=args!=null&&"true".equals(args.getString("cursorChecks"));doubleConfirmChecks=args!=null&&"true".equals(args.getString("doubleConfirmChecks"));start();}
+    @Override public void onCreate(Bundle args){super.onCreate(args);navigationChecks=args!=null&&"true".equals(args.getString("navigationChecks"));menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));cursorBenchmark=args!=null&&"true".equals(args.getString("cursorBenchmark"));cursorChecks=args!=null&&"true".equals(args.getString("cursorChecks"));doubleConfirmChecks=args!=null&&"true".equals(args.getString("doubleConfirmChecks"));start();}
     @Override public void onStart(){Bundle out=new Bundle();try{
         Intent intent=new Intent(getTargetContext(),MainActivity.class);intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity=(MainActivity)startActivitySync(intent);web=(WebView)get("web");
         main(()->((android.os.Handler)get("ui")).removeCallbacks((Runnable)get("mediaWatch")));
+        if(navigationChecks){runNavigationChecks(out);return;}
         if(menuBenchmark){runMenuBenchmark(out);return;}
         if(cursorBenchmark){runCursorBenchmark(out);return;}
         if(doubleConfirmChecks){runDoubleConfirmChecks(out);return;}

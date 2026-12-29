@@ -47,6 +47,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.webkit.WebViewCompat;
+import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewFeature;
 import androidx.webkit.ProxyConfig;
 import androidx.webkit.ProxyController;
@@ -72,6 +73,8 @@ public class MainActivity extends Activity {
     private static final String KEY_TLS_SPLIT = "tls_split_test";
     private TlsSplitProxy tlsSplitProxy;
     private boolean proxyChanging;
+    private ScriptHandler viewportHandler;
+    private String viewportScript = "";
     /** 집TV 운영 주소(Vercel). 집 밖·PC가 꺼져 있어도 접속된다. */
     private static final String DEFAULT_HOME = "https://hometv-kappa.vercel.app/";
     /** 예전 기본값(집 PC 서버). 이 값으로 저장된 기기는 운영 주소로 옮긴다. */
@@ -189,6 +192,7 @@ public class MainActivity extends Activity {
             home = DEFAULT_HOME;
             prefs.edit().putString(KEY_HOME, home).apply();
         }
+        configureViewport();
         final String initialHome = home;
         Runnable loadInitialPage = () -> {
             if (savedInstanceState == null || web.restoreState(savedInstanceState) == null)
@@ -335,7 +339,9 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
-        s.setBuiltInZoomControls(true);
+        // TV confirm double presses control the player, rather than WebView page zoom.
+        s.setSupportZoom(!tv);
+        s.setBuiltInZoomControls(!tv);
         s.setDisplayZoomControls(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         // 일반 브라우저처럼 사용자가 누르지 않은 새 창(자동 팝업)은 열지 않는다.
@@ -424,6 +430,7 @@ public class MainActivity extends Activity {
                 if (!address.hasFocus()) address.setText(url);
                 if (tv && !liteInAllFrames && !liteScript.isEmpty()) web.evaluateJavascript(liteScript, null);
                 if (!adsInAllFrames && !adScript.isEmpty() && adBlocking() && !isHome(url)) web.evaluateJavascript(adScript, null);
+                if (tv && !isHome(url)) web.evaluateJavascript(viewportScript, null);
                 injectNav();
             }
 
@@ -533,6 +540,18 @@ public class MainActivity extends Activity {
                 exitFullscreen();
             }
         });
+    }
+
+    private void configureViewport() {
+        if (!tv) return;
+        viewportScript = "(function(){if(window.top!==window||location.host==="
+                + JSONObject.quote(Uri.parse(home()).getEncodedAuthority()) + ")return;"
+                + readAsset("tv-viewport.js") + "})();";
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            if (viewportHandler != null) viewportHandler.remove();
+            viewportHandler = WebViewCompat.addDocumentStartJavaScript(web, viewportScript,
+                    java.util.Collections.singleton("*"));
+        }
     }
 
     private void applyUserAgent() {
@@ -652,6 +671,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     prefs.edit().putString(KEY_HOME, url).apply();
+                    configureViewport();
                     goHome();
                 });
         if (firstRun) b.setCancelable(false).setNegativeButton("종료", (d, w) -> finish());
