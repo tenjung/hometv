@@ -14,10 +14,10 @@ export function useStored<T>(key:string,fallback:T){
   useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(value));}catch{/* Browsers may disable local storage. */}},[key,value]);
   return [value,setValue] as const;
 }
-export function Dialog({title,onClose,children,wide=false,full=false}:{title:string;onClose:()=>void;children:React.ReactNode;wide?:boolean;full?:boolean}){
+export function Dialog({title,onClose,children,wide=false,full=false,returnFocus,className=''}:{title:string;onClose:()=>void;children:React.ReactNode;wide?:boolean;full?:boolean;returnFocus?:()=>HTMLElement|null;className?:string}){
   const ref=useRef<HTMLDialogElement>(null),closeRef=useRef(onClose);closeRef.current=onClose;
-  useEffect(()=>{const previous=document.activeElement as HTMLElement;const dialog=ref.current!;dialog.showModal();return()=>{dialog.close();if(previous?.isConnected)previous.focus();};},[]);
-  return createPortal(<dialog ref={ref} className={'dialog'+(wide?' wide':'')+(full?' full':'')} aria-label={title} onCancel={e=>{e.preventDefault();closeRef.current();}} onClick={e=>{if(e.target===ref.current){const r=ref.current.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeRef.current();}}}>{children}</dialog>,document.body);
+  useEffect(()=>{const previous=document.activeElement as HTMLElement;const dialog=ref.current!;dialog.showModal();return()=>{dialog.close();const target=returnFocus?.()||previous;if(target?.isConnected)target.focus({preventScroll:true});};},[]);
+  return createPortal(<dialog ref={ref} className={'dialog'+(wide?' wide':'')+(full?' full':'')+' '+className} aria-label={title} onCancel={e=>{e.preventDefault();closeRef.current();}} onClick={e=>{if(e.target===ref.current){const r=ref.current.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeRef.current();}}}>{children}</dialog>,document.body);
 }
 export function useRemoteNavigation(){
   useEffect(()=>{

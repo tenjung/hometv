@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 
 /** Runs against local silent-video fixtures; no production catalog or device preferences are changed. */
 public class FullscreenInstrumentation extends Instrumentation {
-    private boolean navigationChecks, menuBenchmark, assertMenu, cursorBenchmark, cursorChecks, doubleConfirmChecks;
+    private boolean productionActions, navigationChecks, menuBenchmark, assertMenu, cursorBenchmark, cursorChecks, doubleConfirmChecks;
     MainActivity activity;
     android.content.SharedPreferences preferences;
     String previousHome;
@@ -28,6 +28,28 @@ public class FullscreenInstrumentation extends Instrumentation {
     void load(String path) throws Exception {main(()->web.loadUrl("http://127.0.0.1:8765/"+path));Thread.sleep(1800);main(()->web.requestFocus());}
     boolean flag(String name) throws Exception {return (Boolean)get(name);}
     void nav(int value) throws Exception {main(()->invoke("setNav",new Class[]{int.class},value));}
+    void screenshot(String name) throws Exception {
+        android.graphics.Bitmap image=getUiAutomation().takeScreenshot();
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(getTargetContext().getExternalFilesDir(null),name))){image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);}
+        image.recycle();
+    }
+    void runProductionActions(Bundle out) throws Exception {
+        main(()->web.loadUrl("https://hometv-kappa.vercel.app/"));Thread.sleep(2000);
+        for(int i=0;i<16&&!js("!!document.querySelector('#main-content .gtv-tile')").equals("true");i++)Thread.sleep(500);
+        js("document.querySelector('[data-view=external]').click()");Thread.sleep(400);
+        String id=js("document.querySelector('#main-content .gtv-tile').dataset.channelId");
+        check(js("!!document.querySelector('.external-more')&&!document.querySelector('dialog[open]')").equals("true"),"production external cards expose more actions without an intermediate screen");
+        main(()->web.requestFocus());press(KeyEvent.KEYCODE_DPAD_RIGHT);press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(300);
+        check(js("!!document.querySelector('.external-actions')&&document.activeElement.hasAttribute('aria-pressed')").equals("true"),"production remote opens actions and focuses favorite");
+        js("document.querySelector('[aria-controls=external-qr]').focus()");press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(650);
+        check(js("!!document.querySelector('.external-qr img')").equals("true"),"production QR chunk loads and generates a code");
+        check(js("(function(){var image=document.querySelector('.external-qr img').getBoundingClientRect(),dialog=document.querySelector('dialog[open]').getBoundingClientRect();return image.top>=dialog.top&&image.bottom<=dialog.bottom&&image.left>=dialog.left&&image.right<=dialog.right})()").equals("true"),"production QR fits inside the dialog");
+        screenshot("external-actions-production.png");
+        press(KeyEvent.KEYCODE_BACK);Thread.sleep(250);
+        check(js("!document.querySelector('dialog[open]')&&document.activeElement.dataset.channelId==="+id).equals("true"),"production Back closes actions and restores the selected card");
+        check(js("document.querySelector('#main-content h1').textContent==='외부 사이트'&&getComputedStyle(document.querySelector('.rail')).width==='84px'").equals("true"),"production catalog remains selected with the rail closed");
+        out.putString("stream",results.toString());finish(-1,out);
+    }
     void runNavigationChecks(Bundle out) throws Exception {
         preferences=(android.content.SharedPreferences)get("prefs");
         String homeKey="server_url";
@@ -35,21 +57,51 @@ public class FullscreenInstrumentation extends Instrumentation {
         preferences.edit().putString(homeKey,"http://127.0.0.1:8765/").commit();
         main(()->invoke("configureViewport",new Class[]{}));
         load("");
+        js("localStorage.removeItem('hometv-favorites')");main(()->web.reload());Thread.sleep(1500);
         check(js("innerWidth<1280").equals("true"),"HomeTV retains its original viewport");
         js("document.querySelector('[data-view=external]').click()");Thread.sleep(400);
         check(js("document.querySelector('#main-content h1').textContent==='외부 사이트'").equals("true"),"external menu selected");
         check(js("getComputedStyle(document.querySelector('.rail')).width==='84px'").equals("true"),"entering catalog closes menu");
+        check(js("!document.querySelector('dialog[open]')").equals("true"),"external catalog has no intermediate watch screen");
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);Thread.sleep(150);
+        check(js("document.activeElement.classList.contains('external-more')").equals("true"),"Right from external card reaches its more button");
         press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(250);
-        results.append("BEFORE_EXTERNAL ").append(js("JSON.stringify({url:location.href,state:history.state})")).append("\n");
+        check(js("!!document.querySelector('.external-actions')&&location.hash==='#external-actions'").equals("true"),"more button opens compact actions without navigating");
+        check(js("document.querySelectorAll('.external-alternatives button').length===1").equals("true"),"only distinct valid registered alternatives are offered");
+        check(js("!document.querySelector('.external-qr')&&document.activeElement.hasAttribute('aria-pressed')").equals("true"),"actions focus favorite and defer QR generation");
+        screenshot("external-actions.png");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(100);
+        check(js("document.querySelector('[aria-pressed=true]')?.textContent==='즐겨찾기 해제'&&JSON.parse(localStorage.getItem('hometv-favorites')).includes('fixture-external')").equals("true"),"favorite action updates label and persisted selection");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(100);
+        check(js("document.querySelector('[aria-pressed=false]')?.textContent==='즐겨찾기 추가'").equals("true"),"favorite action toggles back without leaving actions");
+        js("document.querySelector('[aria-controls=external-qr]').focus()");press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(500);
+        check(js("document.querySelector('.external-qr img')?.src.startsWith('data:image/png')").equals("true"),"QR is generated on request using the existing local encoder");
+        check(js("(function(){var image=document.querySelector('.external-qr img').getBoundingClientRect(),dialog=document.querySelector('dialog[open]').getBoundingClientRect();return document.activeElement.id==='external-qr'&&image.top>=dialog.top&&image.bottom<=dialog.bottom&&image.left>=dialog.left&&image.right<=dialog.right})()").equals("true"),"entire QR code is visible and reachable by remote focus");
+        screenshot("external-actions-qr.png");
+        main(()->{android.view.ViewGroup.LayoutParams p=web.getLayoutParams();p.width=720;web.setLayoutParams(p);});Thread.sleep(300);
+        js("document.querySelector('.external-qr').scrollIntoView({block:'nearest'})");Thread.sleep(100);
+        check(js("(function(){var image=document.querySelector('.external-qr img').getBoundingClientRect(),dialog=document.querySelector('dialog[open]').getBoundingClientRect();return innerWidth<=600&&image.top>=dialog.top&&image.bottom<=dialog.bottom&&image.left>=dialog.left&&image.right<=dialog.right})()").equals("true"),"narrow viewport keeps the entire QR code visible");
+        main(()->{android.view.ViewGroup.LayoutParams p=web.getLayoutParams();p.width=-1;web.setLayoutParams(p);});Thread.sleep(200);
+
+        press(KeyEvent.KEYCODE_BACK);Thread.sleep(250);
+        check(js("!document.querySelector('dialog[open]')&&document.activeElement.dataset.channelId==='fixture-external'").equals("true"),"one Back closes QR and actions and restores its card");
+        js("document.querySelectorAll('.external-more')[1].focus()");press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(200);
+        check(js("!document.querySelector('.external-alternatives')&&document.querySelectorAll('.external-action-list button').length===2").equals("true"),"cards without registered alternatives offer only favorite and QR");
+        press(KeyEvent.KEYCODE_BACK);Thread.sleep(200);
+        check(js("document.activeElement.dataset.channelId==='fixture-no-alternatives'").equals("true"),"closing actions returns to the matching card rather than the first card");
+        js("document.querySelector('[data-channel-id=fixture-external]').focus()");
         press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(2200);
-        main(()->{android.webkit.WebBackForwardList list=web.copyBackForwardList();for(int i=0;i<list.getSize();i++)results.append("HISTORY ").append(i).append(" ").append(list.getItemAtIndex(i).getUrl()).append("\n");});
-        results.append("BEFORE_BACK ").append(js("JSON.stringify({url:location.href,state:history.state})")).append("\n");
+        check(js("location.href==='https://example.org/?hometv-return-test'").equals("true"),"one confirm opens external site directly");
         main(()->web.goBack());Thread.sleep(2200);
-        results.append("AFTER_BACK ").append(js("JSON.stringify({url:location.href,state:history.state,title:document.querySelector('#main-content h1')?.textContent,dialog:!!document.querySelector('dialog[open]')})")).append("\n");
         check(js("document.querySelector('#main-content h1')?.textContent==='외부 사이트'&&!document.querySelector('dialog[open]')").equals("true"),"native Back from external site returns directly to external catalog");
         check(js("document.activeElement.dataset.channelId==='fixture-external'").equals("true"),"return restores selected external tile");
         main(()->web.reload());Thread.sleep(2000);
         check(js("document.querySelector('#main-content h1')?.textContent==='외부 사이트'").equals("true"),"reload preserves external menu selection");
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(250);
+        js("document.querySelector('.external-alternatives button').focus()");press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(1800);
+        check(js("location.href==='https://example.org/?hometv-alternate-test'").equals("true"),"registered alternate opens its exact supplied URL");
+        main(()->web.goBack());Thread.sleep(1800);
+        check(js("!document.querySelector('dialog[open]')&&document.activeElement.dataset.channelId==='fixture-external'").equals("true"),"Back from alternate returns to original external card");
         js("document.querySelector('[data-view=external]').focus()");Thread.sleep(150);
         check(js("getComputedStyle(document.querySelector('.rail')).width==='250px'").equals("true"),"remote focus opens menu");
         press(KeyEvent.KEYCODE_DPAD_RIGHT);Thread.sleep(250);
@@ -233,11 +285,12 @@ public class FullscreenInstrumentation extends Instrumentation {
         check(!flag("pseudoFs")&&js("!__homeTvFs.active()&&clicks===0").equals("true"),"canceled async expansion rolls back only its own player");
         out.putString("stream",results.toString());finish(-1,out);
     }
-    @Override public void onCreate(Bundle args){super.onCreate(args);navigationChecks=args!=null&&"true".equals(args.getString("navigationChecks"));menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));cursorBenchmark=args!=null&&"true".equals(args.getString("cursorBenchmark"));cursorChecks=args!=null&&"true".equals(args.getString("cursorChecks"));doubleConfirmChecks=args!=null&&"true".equals(args.getString("doubleConfirmChecks"));start();}
+    @Override public void onCreate(Bundle args){super.onCreate(args);productionActions=args!=null&&"true".equals(args.getString("productionActions"));navigationChecks=args!=null&&"true".equals(args.getString("navigationChecks"));menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));cursorBenchmark=args!=null&&"true".equals(args.getString("cursorBenchmark"));cursorChecks=args!=null&&"true".equals(args.getString("cursorChecks"));doubleConfirmChecks=args!=null&&"true".equals(args.getString("doubleConfirmChecks"));start();}
     @Override public void onStart(){Bundle out=new Bundle();try{
         Intent intent=new Intent(getTargetContext(),MainActivity.class);intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity=(MainActivity)startActivitySync(intent);web=(WebView)get("web");
         main(()->((android.os.Handler)get("ui")).removeCallbacks((Runnable)get("mediaWatch")));
+        if(productionActions){runProductionActions(out);return;}
         if(navigationChecks){runNavigationChecks(out);return;}
         if(menuBenchmark){runMenuBenchmark(out);return;}
         if(cursorBenchmark){runCursorBenchmark(out);return;}
