@@ -36,10 +36,11 @@ public class FullscreenInstrumentation extends Instrumentation {
     void runProductionActions(Bundle out) throws Exception {
         main(()->web.loadUrl("https://hometv-kappa.vercel.app/"));Thread.sleep(2000);
         for(int i=0;i<16&&!js("!!document.querySelector('#main-content .gtv-tile')").equals("true");i++)Thread.sleep(500);
+        main(()->web.requestFocus());
         js("document.querySelector('[data-view=external]').click()");Thread.sleep(400);
         String id=js("document.querySelector('#main-content .gtv-tile').dataset.channelId");
         check(js("!!document.querySelector('.external-more')&&!document.querySelector('dialog[open]')").equals("true"),"production external cards expose more actions without an intermediate screen");
-        main(()->web.requestFocus());press(KeyEvent.KEYCODE_DPAD_RIGHT);press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(300);
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);Thread.sleep(150);press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(300);
         check(js("!!document.querySelector('.external-actions')&&document.activeElement.hasAttribute('aria-pressed')").equals("true"),"production remote opens actions and focuses favorite");
         js("document.querySelector('[aria-controls=external-qr]').focus()");press(KeyEvent.KEYCODE_DPAD_CENTER);Thread.sleep(650);
         check(js("!!document.querySelector('.external-qr img')").equals("true"),"production QR chunk loads and generates a code");
