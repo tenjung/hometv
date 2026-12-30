@@ -34,3 +34,6 @@ Production UI, signed APK publication, updater detection and physical TV operati
 - Google TV emulator, production web build, fixture containing 540 IPTV channels: 12 open trials each produced 0 catalog DOM mutations (previously 2 per open). Moving focus to TV produced 0 catalog mutations and left Home visible (previously 9 mutation records and a mounted 121-card TV catalog). Right then selected TV and entered its 121-card catalog.
 - Two-animation-frame samples remained around 20-34ms in both builds; this measurement does not establish a timing reduction on a physical TV. The verified improvement is removal of catalog work from menu open/focus.
 - `npm test`: 66 passed. TypeScript and web build passed. Android test APK built and four menu integration assertions passed. No production Android code changed in this follow-up; APK 1.12 remains current.
+
+
+Final follow-up production deployment: dpl_6tj1LYtEzcZAKHdB1jjUZ175FxGh / https://hometv-kappa.vercel.app/. Production browser displayed all three supplied replay directories. Arrow Left opened the rail, Arrow Up moved focus to Radio while External sites remained visible, and Enter selected Radio and focused its content. The menu follow-up only changes web behavior; no APK reinstall is required.

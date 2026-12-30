@@ -384,3 +384,104 @@ html.tv-mode .rail-layout .gtv-tile.wide{width:250px}
  .admin-channel-list .admin-row-copy{min-width:90px}
  .admin-channel-list .delete-confirm{flex-wrap:wrap}
 }
+
+/* ── 모바일: 상단 설정 + 하단 다섯 탭 (기기 기준이라 가로로 돌려도 유지) ── */
+.mobile-mode{--tabs:62px;--tabs-space:calc(var(--tabs) + env(safe-area-inset-bottom,0px));--edge-left:max(16px,env(safe-area-inset-left,0px));--edge-right:max(16px,env(safe-area-inset-right,0px));-webkit-text-size-adjust:100%}
+.mobile-top{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(6px + env(safe-area-inset-top,0px)) calc(var(--edge-right) - 8px) 6px var(--edge-left);background:#101117}
+.mobile-top>div{display:flex}
+.mobile-top .brand{padding:0;margin:0}
+.mobile-tabs{position:fixed;inset:auto 0 0;z-index:30;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));height:var(--tabs-space);padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);background:#15161e;border-top:1px solid #ffffff1a}
+.mobile-tabs button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:0;min-height:48px;padding:0;color:#a9acb8;font-size:.75rem;font-weight:600;white-space:nowrap}
+.mobile-tabs button.active{color:#fff}
+.mobile-tabs button.active svg{color:var(--accent)}
+.mobile-tabs button:focus-visible{outline:2px solid #fff;outline-offset:-4px;box-shadow:none;border-radius:12px}
+.mobile-mode .rail-layout .gtv-main{margin-left:0;padding:0 var(--edge-right) calc(var(--tabs-space) + 20px) var(--edge-left);outline:0}
+.mobile-mode .gtv-icon{width:44px;height:44px}
+.mobile-mode .gtv-search{width:100%;min-width:0;height:48px;margin:6px 0 14px}
+.mobile-mode .gtv-search button{width:44px;height:44px}
+.mobile-mode .rail-layout .gtv-hero{height:190px;margin:0;border-radius:16px}
+.mobile-mode .rail-layout .gtv-hero-copy{padding:0 18px 16px}
+.mobile-mode .gtv-hero-art{inset:0 0 38% 42%}
+.mobile-mode .gtv-hero-art .art-type{transform:none}
+.mobile-mode .gtv-hero h1{font-size:1.5rem;margin:6px 0}
+.mobile-mode .gtv-hero p{font-size:.875rem;line-height:1.5}
+.mobile-mode .gtv-meta{display:none}
+.mobile-mode .rail-layout .gtv-rows{padding-bottom:0}
+.mobile-mode .gtv-more{min-height:44px;margin-right:-12px}
+.mobile-mode .gtv-track{gap:12px;margin:0 calc(-1*var(--edge-right)) 0 calc(-1*var(--edge-left));padding:8px var(--edge-right) 10px var(--edge-left);scroll-padding-left:var(--edge-left)}
+.mobile-mode .gtv-track :is(.gtv-tile.wide,.gtv-external-card.wide){width:min(44vw,210px)}
+.mobile-mode .gtv-grid{grid-template-columns:repeat(auto-fill,minmax(min(150px,calc(50% - 6px)),1fr));gap:18px 12px;padding:12px 0 8px}
+.mobile-mode .gtv-grid :is(.gtv-tile.wide,.gtv-external-card.wide){width:auto;min-width:0}
+.mobile-mode .gtv-tile.wide .art-type{transform:scale(.7)}
+.mobile-mode .gtv-external-card .gtv-tile .art-type{transform:scale(.55)}
+.mobile-mode .gtv-label{padding:0 2px}
+.mobile-mode .gtv-label small,.mobile-mode .program-title{font-size:.8rem;color:#a5a8b4}
+.mobile-mode .external-more{top:4px;right:4px;width:44px;height:44px;background-clip:content-box;padding:4px;border-color:transparent}
+.mobile-mode .rail-layout .gtv-page-head{padding:12px 0 2px;flex-direction:row;align-items:baseline;justify-content:space-between}
+.mobile-mode .gtv-page-head h1{font-size:1.6rem}
+.mobile-mode .gtv-page-head p{margin:0;font-size:.85rem}
+/* 소스·분류는 한 줄로 넘겨서 채널이 첫 화면에 바로 보이게 한다. */
+.mobile-mode .gtv-main .live-filters{flex-wrap:nowrap;overflow-x:auto;max-height:none;gap:8px;margin:8px calc(-1*var(--edge-right)) 0 calc(-1*var(--edge-left));padding:4px var(--edge-right) 4px var(--edge-left);scrollbar-width:none}
+.mobile-mode .gtv-main .live-filters::-webkit-scrollbar{display:none}
+.mobile-mode .live-filters button{flex:0 0 auto;min-height:44px;font-size:.875rem;padding:0 15px;white-space:nowrap}
+.mobile-mode .live-filters button:focus-visible{outline-width:2px;outline-offset:-3px;box-shadow:none}
+.mobile-mode .gtv-tile:focus-visible .gtv-art,.mobile-mode .gtv-tile:hover .gtv-art{transform:none;box-shadow:0 6px 18px #0006}
+.mobile-mode .gtv-tile:focus-visible .gtv-art{outline:3px solid #fff;outline-offset:2px}
+.mobile-mode .gtv-tile:active .gtv-art{opacity:.75}
+.mobile-mode .toast{bottom:calc(var(--tabs-space) + 14px)}
+.mobile-mode :is(input,select,textarea){font-size:16px}
+.mobile-mode .dialog:not(.full){max-height:calc(100dvh - 20px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));scroll-padding-bottom:20px;overscroll-behavior:contain}
+.mobile-mode .dialog .icon-button{min-width:44px;min-height:44px}
+.mobile-mode .dialog :is(.primary,.secondary,.manage-tabs button,.admin-categories button,.text-button){min-height:44px}
+.mobile-mode .manage-tabs{overflow-x:auto;scrollbar-width:none}
+.mobile-mode .manage-tabs button{flex:0 0 auto;font-size:.875rem;white-space:nowrap}
+.mobile-mode .player-top{padding:calc(14px + env(safe-area-inset-top,0px)) var(--edge-right) 50px var(--edge-left)}
+.mobile-mode .player-controls{padding-left:var(--edge-left);padding-right:var(--edge-right)}
+.mobile-mode .player-hints{padding-left:var(--edge-left);padding-right:var(--edge-right);padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+@media(orientation:landscape){
+ .mobile-mode{--tabs:50px}
+ .mobile-mode .mobile-tabs button{flex-direction:row;gap:8px;font-size:.8rem}
+ .mobile-mode .mobile-top{padding-top:calc(2px + env(safe-area-inset-top,0px));padding-bottom:2px}
+ .mobile-mode .gtv-search{height:44px;margin:2px 0 10px}
+ .mobile-mode .rail-layout .gtv-hero{height:130px}
+ .mobile-mode .gtv-hero p{-webkit-line-clamp:1}
+ .mobile-mode .info-panel{flex-direction:column;gap:12px;padding:16px var(--edge-right) 50px var(--edge-left);max-height:100%;overflow-y:auto}
+ .mobile-mode .info-qr{display:none}
+}
+
+/* ── TV 가독성: 배율 .75가 적용되므로 작은 글자부터 키운다 ── */
+html.tv-mode .gtv-label strong{font-size:1.1rem}
+html.tv-mode :is(.gtv-label small,.program-title){font-size:.95rem;color:#a9adb9}
+html.tv-mode .gtv-chip{font-size:.8rem}
+html.tv-mode .art-type>em.logo-group{font-size:.8rem}
+html.tv-mode .art-type>em:not(.logo-group){font-size:.75rem}
+html.tv-mode .live-filters button{font-size:1rem;min-height:48px}
+html.tv-mode .live-filters button.selected{color:#ffd0b5;border-color:var(--accent)}
+html.tv-mode .iptv-groups{max-height:none}
+html.tv-mode :is(.gtv-more,.external-note){font-size:1rem}
+html.tv-mode .gtv-page-head p{font-size:1.05rem}
+html.tv-mode .rail-layout .gtv-page-head{padding-top:22px;gap:4px}
+html.tv-mode .gtv-search{margin:18px 150px 14px 0;height:50px}
+html.tv-mode .settings-item small{font-size:.95rem}
+html.tv-mode :is(.watch-list-live,.strip-card small){font-size:.95rem}
+html.tv-mode .watch-list-live{font-size:.75rem}
+/* 앱의 경량 모드는 그림자를 지운다. 선택 표시는 테두리와 배경만으로 구분한다. */
+html.tv-mode .gtv-tile:focus-visible{outline:0;box-shadow:none!important}
+html.tv-mode .gtv-tile:focus-visible .gtv-art{outline:4px solid #fff!important;outline-offset:3px}
+html.tv-mode .gtv-tile:focus-visible .gtv-label{background:#f1f1f4;border-radius:7px;padding:3px 7px;margin:0 -3px -6px}
+html.tv-mode .gtv-tile:focus-visible .gtv-label :is(strong,small,.program-title){color:#15161c}
+html.tv-mode .gtv-tile:focus-visible .program-bar{background:#0003}
+html.tv-mode .live-filters button:focus-visible{outline:0;box-shadow:none;background:#f1f1f4;color:#15161c;border-color:#fff}
+html.tv-mode .rail-item:focus-visible{box-shadow:none!important}
+html.tv-mode .gtv-search:focus-within{outline:3px solid #fff;box-shadow:none}
+
+/* 기기별 마무리 */
+.mobile-mode .admin-search>svg{top:50%;transform:translateY(-50%)}
+.mobile-mode .admin-search input{margin-top:0}
+.mobile-mode .dialog:has(>.settings-list){padding:0 0 18px}
+.mobile-mode .dialog>.settings-list{padding:0 16px;margin-top:16px}
+html.tv-mode .top-status{position:absolute}
+@media(orientation:landscape){.mobile-mode .gtv-grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}}
+.player-top>.gtv-chip,.player-top .osd .gtv-chip{position:static;align-self:flex-start;margin-top:4px;flex-shrink:0}
+/* 화면 밖 카드의 그림은 그리지 않는다. 크기는 16:9로 고정돼 있어 스크롤 위치가 변하지 않는다. */
+.gtv-grid .gtv-art{content-visibility:auto}

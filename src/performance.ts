@@ -1,5 +1,6 @@
+import {isTvAgent} from '../shared/display.mjs';
 export function isTvDevice(){
- return /Android.*(TV|BRAVIA|AFT|SHIELD)|GoogleTV|AndroidTV/i.test(navigator.userAgent)||document.documentElement.classList.contains('hometv-lite');
+ return isTvAgent(navigator.userAgent)||document.documentElement.classList.contains('hometv-lite');
 }
 export function instantNavigation(){
  return isTvDevice()||document.documentElement.classList.contains('tv-mode')||window.matchMedia('(prefers-reduced-motion: reduce)').matches;

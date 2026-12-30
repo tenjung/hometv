@@ -24,3 +24,14 @@ Fixture command:
 `adb shell am instrument -w -e doubleConfirmChecks true com.hometv.app.test/com.hometv.app.FullscreenInstrumentation`
 
 The test fixture uses an original silent solid-color video and a button with explicit click counters. It tests delayed player probes and expansion callbacks as well as normal video, paused video, iframe, ordinary button, tap/hold/repeat/wake/cancellation behavior. Run the existing cursor and fullscreen modes for regression checks.
+
+
+## Publication
+
+- Source: 6823867f25a7d85b6fdd3177016cadb714518202.
+- APK 1.14 / versionCode 15: https://github.com/tenjung/hometv/releases/tag/app-v1.14.
+- Public download matches the validated local APK: SHA-256 16c5dc3e5d919440c81378ab5f0fec0916362b2b2b9d94cd24c1ae68f8c0ace3.
+- Signing certificate matches existing installs: ccca9eed8b206b23bb0438f2ca5ef255a57dd871213ccb769d21fe26830559d5.
+- Git-connected Vercel deployment dpl_Fx7tcD9Rijo7rvr7Derwga3mzuzZ is Ready; web menus/catalog are unchanged by this APK-only input feature.
+- The installed prior 1.13 APK's actual Updater.latestRelease() selected 1.14 from GitHub in 88ms on the emulator.
+- Actual 1.13 app displayed the update offer: current 1.13 to new 1.14. Installing the published APK over 1.13 succeeded; package reports versionName 1.14 / versionCode 15.

@@ -32,3 +32,14 @@ Reproduce cursor checks with the local fixture server and:
 `adb shell am instrument -w -e cursorBenchmark true -e cursorChecks true com.hometv.app.test/com.hometv.app.FullscreenInstrumentation`
 
 Run the instrumentation without these arguments for fullscreen/player regression checks. Idle cursor callbacks and stale repeat handling are asserted explicitly.
+
+
+## Publication
+
+- GitHub source: 4539752b5ea04df029e8dfef1bfd380b0d9a29bf.
+- Signed APK 1.13 / versionCode 14: https://github.com/tenjung/hometv/releases/tag/app-v1.13.
+- Downloaded APK SHA-256 matches the validated local artifact: 2796c8a868e6834414ccf4c990e00817021a9a2c98fac071aae19104568992ca.
+- Signing certificate matches prior versions: ccca9eed8b206b23bb0438f2ca5ef255a57dd871213ccb769d21fe26830559d5.
+- Git-connected Vercel deployment dpl_BALYbRqhfozu2dQGXAtJfjAKH3WZ is Ready at https://hometv-kappa.vercel.app/. No web behavior changed in this cursor release.
+- Physical TV installation/operation remains unverified.
+- Actual published 1.12 app on the emulator displayed the offer: current 1.12 to new 1.13. Installing the downloaded published 1.13 APK over 1.12 succeeded and package metadata reports versionCode 14 / versionName 1.13.
