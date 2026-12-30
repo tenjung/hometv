@@ -1,4 +1,5 @@
 import {memo,useCallback,useDeferredValue,useEffect,useMemo,useRef,useState} from 'react';
+import {flushSync} from 'react-dom';
 import {ArrowUpRight,Check,ChevronLeft,ChevronRight,Clock3,ExternalLink,Heart,Home,LayoutGrid,LoaderCircle,LockKeyhole,LogOut,Monitor,MoreHorizontal,Play,Plus,Radio,Search,Settings,ShieldCheck,Signal,SlidersHorizontal,Sparkles,Tv,Wifi,X} from 'lucide-react';
 import {api,Dialog,external,isDirectLive,isSbsLogin,playBadge,useRemoteNavigation,useStored} from './lib';
 import type {Channel,Session,View} from './types';
@@ -92,6 +93,13 @@ function Hero({channel,lite=false}:{channel:Channel;lite?:boolean}){
  </section>;
 }
 
+// Focusing a text field opens the TV keyboard, so on TV the field stays read-only until OK (or a click).
+function SearchInput({tv,value,onChange}:{tv:boolean;value:string;onChange:(value:string)=>void}){
+ const [typing,setTyping]=useState(false),ref=useRef<HTMLInputElement>(null);
+ const locked=tv&&!typing;
+ function start(){if(!locked)return;ref.current?.blur();flushSync(()=>setTyping(true));ref.current?.focus({preventScroll:true});}
+ return <input ref={ref} aria-label="방송·채널 검색" placeholder="보고 싶은 방송 찾기" value={value} readOnly={locked} onClick={start} onKeyDown={e=>{if(e.key==='Enter'&&locked){e.preventDefault();start();}}} onBlur={()=>setTyping(false)} onChange={e=>onChange(e.target.value)}/>;
+}
 // The banner keeps its own selection so moving between cards never re-renders the whole catalog.
 function FeaturedHero({channels,fallback,lite,listen}:{channels:Channel[];fallback?:Channel;lite:boolean;listen:React.RefObject<((id:string)=>void)|null>}){
  const [id,setId]=useState('');
@@ -193,7 +201,9 @@ export default function App(){
  useEffect(()=>{setResultLimit(120);},[search]);
  function navigate(next:View){if(next===view)return;setView(next);setQuery('');setLiveGroup('all');window.scrollTo({top:0});}
  // 메뉴에서 확인·▶: 오른쪽 내용의 첫 항목으로 초점을 옮긴다.
- function enterContent(){requestAnimationFrame(()=>{const first=document.querySelector<HTMLElement>('#main-content input, #main-content .live-filters button.selected, #main-content .gtv-tile, #main-content button');(first||document.getElementById('main-content'))?.focus();});}
+ function enterContent(){requestAnimationFrame(()=>{const first=document.querySelector<HTMLElement>('#main-content .live-filters button.selected, #main-content .gtv-tile, #main-content button');(first||document.getElementById('main-content'))?.focus();});}
+ // 검색창은 홈 메뉴에서 ▲를 새로 눌렀을 때만 연다. 누르고 있을 때는 홈에서 멈춘다.
+ function enterSearch(){navigate('home');requestAnimationFrame(()=>{window.scrollTo({top:0});document.querySelector<HTMLInputElement>('.gtv-search input')?.focus({preventScroll:true});});}
  const pick=(ids:string[])=>ids.map(id=>everything.find(c=>c.id===id)).filter((c):c is Channel=>!!c);
  const favoriteRow=pick(favorites),recentRow=pick(recent).slice(0,12);
  const continueRow=pick([...favorites,...recent.filter(id=>!favorites.includes(id))]).slice(0,12);
@@ -225,7 +235,7 @@ export default function App(){
  if(!session)return <div className="boot"><Brand/>{initialError?<><p role="alert">{initialError}</p><button className="secondary" onClick={()=>location.reload()}>다시 불러오기</button></>:<LoaderCircle className="spin" size={28}/>}</div>;
  if(!session.authenticated)return <main className="login-page"><section className="login-story"><Brand/><div className="login-message"><span className="eyebrow">YOUR VERY OWN SCREEN</span><h2>오늘도, 집이<br/>가장 좋은<br/><span>영화관.</span></h2><p>좋아하는 방송과 이야기들을 한곳에.<br/>우리 가족만의 TV가 시작됩니다.</p><div className="login-perks"><span><Tv size={16}/>안드로이드 TV</span><span><Monitor size={16}/>PC</span><span><Heart size={16}/>우리 가족</span></div></div><div className="login-caption">조금 더 편안한 우리집의 저녁 · 집TV</div></section><section className="login-entry"><PinForm onSuccess={setSession}/><button className="login-admin" onClick={()=>open({type:'admin'})}><Settings size={15}/>관리자로 접속</button></section>{layer?.type==='admin'&&<Dialog title="관리자 접속" onClose={close}><PinForm admin onSuccess={s=>{setSession(s);close();}} onCancel={close}/></Dialog>}</main>;
  return <div className="gtv-shell rail-layout">
- {mobile?<MobileTop admin={session.admin} hidden={!!active} onLogout={logout} onSettings={()=>open({type:'settings'})}/>:<><nav className="rail" hidden={!!active} aria-label="주 메뉴" onFocus={leaveBrowse} onKeyDown={e=>{if(e.key==='ArrowRight'||e.key==='Enter'){const t=(e.target as HTMLElement).dataset.view;if(t==='settings')return;e.preventDefault();e.stopPropagation();if(navs.some(n=>n.id===t))navigate(t as View);enterContent();}}}>
+ {mobile?<MobileTop admin={session.admin} hidden={!!active} onLogout={logout} onSettings={()=>open({type:'settings'})}/>:<><nav className="rail" hidden={!!active} aria-label="주 메뉴" onFocus={leaveBrowse} onKeyDown={e=>{if(e.key==='ArrowUp'&&!e.repeat&&(e.target as HTMLElement).dataset.view==='home'){e.preventDefault();e.stopPropagation();enterSearch();return;}if(e.key==='ArrowRight'||e.key==='Enter'){const t=(e.target as HTMLElement).dataset.view;if(t==='settings')return;e.preventDefault();e.stopPropagation();if(navs.some(n=>n.id===t))navigate(t as View);enterContent();}}}>
   <div className="rail-brand"><Brand/></div>
   {navs.map(({id,name,icon:Icon})=><button key={id} data-view={id} className={'rail-item'+(view===id?' active':'')} aria-current={view===id?'page':undefined} onClick={()=>{navigate(id);enterContent();}}><Icon size={24}/><span>{name}</span></button>)}
   <span className="rail-gap"/>
@@ -237,7 +247,7 @@ export default function App(){
   {catalogError?<div className="empty-state"><Wifi/><h2>목록을 불러오지 못했어요</h2><p role="alert">{catalogError}</p><button className="secondary" onClick={load}>다시 시도</button></div>
   :loading&&channels.length===0?<div className="empty-state"><LoaderCircle className="spin"/><p>우리집 TV를 준비하고 있어요.</p></div>
   :isHome?<>
-   <form className="gtv-search" role="search" onSubmit={e=>e.preventDefault()}><Search size={20}/><input aria-label="방송·채널 검색" placeholder="보고 싶은 방송 찾기" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" onClick={()=>setQuery('')} aria-label="검색 지우기"><X size={16}/></button>}</form>
+   <form className="gtv-search" role="search" onSubmit={e=>e.preventDefault()}><Search size={20}/><SearchInput tv={tv} value={query} onChange={setQuery}/>{query&&<button type="button" onClick={()=>setQuery('')} aria-label="검색 지우기"><X size={16}/></button>}</form>
    {query?<><div className="gtv-grid">{filtered.length?filtered.slice(0,resultLimit).map(c=>tile(c,'wide')):<p>찾는 항목이 없어요.</p>}</div>{filtered.length>resultLimit&&<div className="more-row"><button className="secondary" onClick={()=>setResultLimit(n=>n+120)}>결과 더 보기 ({filtered.length-resultLimit}개 남음)</button></div>}</>:<><FeaturedHero channels={visible} fallback={homeDefault} lite={lite} listen={heroListener}/>
    <div className="gtv-rows">
     {row('이어서 보기',continueRow,'wide')}

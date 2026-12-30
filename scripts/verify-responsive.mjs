@@ -63,11 +63,38 @@ async function tv(){
  for(let i=0;i<14;i++){await press('ArrowDown');if(!await page.evaluate(()=>{const r=document.activeElement.getBoundingClientRect();return r.top>=-1&&r.bottom<=innerHeight+1;})){check(false,'TV focus stays visible at step '+i);break;}}
  await page.screenshot({path:`${shots}/tv-iptv.png`});
  await page.goBack();await page.waitForTimeout(150);check(await view()==='tv','TV Back returns to the menu');
- await press('ArrowUp');await press('ArrowUp');check(await page.evaluate(()=>document.activeElement.matches('.rail-item')),'TV menu stays reachable');
+ await press('ArrowUp');check(await page.evaluate(()=>document.activeElement.matches('.rail-item')),'TV menu stays reachable');
  await press('ArrowRight');await page.keyboard.press('ArrowDown');await page.waitForTimeout(150);await page.screenshot({path:`${shots}/tv-home.png`});
  await page.evaluate(()=>document.querySelector('[data-view="tv"]').click());await page.waitForTimeout(250);await page.locator('[data-channel-id="fixture-video"]').focus();await press('Enter');await page.waitForSelector('.player');await page.waitForTimeout(200);
  await press('ArrowDown');const panel=await page.locator('.channel-panel').count();if(panel){await page.screenshot({path:`${shots}/tv-panel.png`});await page.goBack();await page.waitForTimeout(250);check(await page.locator('.player').count()===1&&await page.locator('.channel-panel').count()===0,'TV Back closes only the channel panel');}else check(false,'TV Down opens the channel panel');
  if(await page.locator('.player').count()){await page.goBack();await page.waitForTimeout(250);}check(await page.locator('.player').count()===0&&await view()==='fixture-video','TV Back returns to the same card');await page.context().close();
+}
+// Search opens only from Up on the Home menu item, never while moving through cards.
+async function tvSearch(){
+ const page=await start({viewport:{width:960,height:540},screen:{width:960,height:540},deviceScaleFactor:2,hasTouch:false,userAgent:tvAgent});
+ const at=()=>page.evaluate(()=>{const a=document.activeElement;return a.closest('.gtv-search')?(a.matches('input')?'search':'clear'):a.closest('.rail')?'menu:'+a.dataset.view:a.closest('#main-content .gtv-tile')?'card':a.tagName;});
+ const press=async key=>{await page.keyboard.press(key);await page.waitForTimeout(120);},hold=async(key,n)=>{for(let i=0;i<n;i++){await page.keyboard.down(key);await page.waitForTimeout(30);}await page.keyboard.up(key);await page.waitForTimeout(120);};
+ const menu=async()=>{await page.evaluate(()=>document.querySelector('.rail [data-view="home"]').focus());await page.waitForTimeout(120);};
+ await press('ArrowRight');check(await at()==='card','TV Right on Home enters the first card');await menu();
+ await press('Enter');check(await at()==='card','TV OK on Home enters the first card');
+ for(let i=0;i<4;i++)await press('ArrowDown');for(let i=0;i<8;i++)await press('ArrowUp');
+ check(await at()==='card'&&await page.evaluate(()=>scrollY)===0,'TV repeated Up stops on the top cards');
+ await press('ArrowDown');await hold('ArrowUp',8);check(await at()==='card','TV held Up stops on the top cards');
+ await page.goBack();await page.waitForTimeout(200);check(await at()==='menu:home','TV Back returns from cards to Home');
+ await press('ArrowUp');check(await at()==='search','TV Up on Home opens search');
+ await press('ArrowLeft');check(await at()==='menu:home','TV Left leaves an empty search');
+ await press('ArrowUp');await press('ArrowDown');check(await at()==='card','TV Down leaves search for the cards');
+ await menu();for(let i=0;i<2;i++)await press('ArrowDown');await hold('ArrowUp',8);check(await at()==='menu:home','TV held Up in the menu stops on Home');
+ await press('ArrowDown');await press('ArrowRight');for(let i=0;i<5;i++)await press('ArrowUp');check(await at()==='card','TV repeated Up on the TV page stays in the list');
+ await page.evaluate(()=>document.querySelector('.rail [data-view="home"]').focus());await page.waitForTimeout(120);await press('ArrowUp');check(await at()==='search','TV Up on Home opens search from another page');
+ if(await at()!=='search'){await page.context().close();return;}
+ const locked=()=>page.evaluate(()=>document.activeElement.readOnly);
+ check(await locked(),'TV search does not open the keyboard on focus');await press('Enter');check(await at()==='search'&&!await locked(),'TV OK on search starts typing');
+ await page.keyboard.type('채널');await page.waitForTimeout(300);await press('ArrowLeft');check(await at()==='search','TV Left moves inside typed text');await press('ArrowRight');
+ await press('ArrowRight');check(await at()==='clear','TV Right after the text reaches the clear button');await press('ArrowLeft');check(await at()==='search','TV Left returns from the clear button');
+ await press('ArrowDown');const result=await at();await press('ArrowDown');await hold('ArrowUp',8);check(result==='card'&&await at()==='card','TV held Up stays in the results');
+ await press('ArrowUp');check(await at()==='search','TV Up from the first results returns to search');
+ await page.context().close();
 }
 async function phoneApp(){
  const context=await browser.newContext({viewport:{width:412,height:800},screen:{width:412,height:800},isMobile:true,hasTouch:true,userAgent:mobileAgent+' HomeTVApp/1.1'}),page=await context.newPage();
@@ -78,6 +105,6 @@ async function phoneApp(){
 async function desktop(){
  const page=await start({viewport:{width:560,height:800},screen:{width:1440,height:900},hasTouch:false});check(await page.locator('.rail').count()===1&&await page.locator('.mobile-tabs').count()===0,'narrow PC window keeps the PC menu');await page.context().close();
 }
-const jobs={360:()=>phone(360,740),390:()=>phone(390,844),430:()=>phone(430,932),land:()=>phone(844,390),admin,tv,desktop,phoneApp};
+const jobs={360:()=>phone(360,740),390:()=>phone(390,844),430:()=>phone(430,932),land:()=>phone(844,390),admin,tv,tvSearch,desktop,phoneApp};
 await Promise.all(Object.entries(jobs).map(([name,run])=>run().catch(e=>check(false,name+' stopped: '+e.message.split('\n').slice(0,3).join(' ')))));
 await browser.close();console.log(`${passed} passed, ${failed} failed`);process.exitCode=failed?1:0;
