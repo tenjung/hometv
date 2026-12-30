@@ -1,0 +1,68 @@
+// Start scripts/admin-catalog-fixture.mjs first. This only edits its in-memory records.
+// Supply HOMETV_PLAYWRIGHT_MODULE when playwright-core is installed outside this project.
+const {chromium}=await import(process.env.HOMETV_PLAYWRIGHT_MODULE||'playwright-core');
+import assert from 'node:assert/strict';
+import {mkdir} from 'node:fs/promises';
+const browser=await chromium.launch({headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+const page=await browser.newPage({viewport:{width:1280,height:900}}),errors=[];
+page.setDefaultTimeout(7000);page.setDefaultNavigationTimeout(15000);
+page.on('pageerror',e=>errors.push(e.message));
+const base='http://127.0.0.1:8766',shots=new URL('../.local/admin-catalog-verification/',import.meta.url).pathname;
+await mkdir(shots,{recursive:true});
+const check=(value,label)=>{assert.ok(value,label);console.log('PASS '+label);};
+const rows=()=>page.locator('.admin-channel-list .admin-row');
+const group=()=>page.getByRole('group',{name:'시청 목록 카테고리'});
+const category=name=>group().getByRole('button',{name:new RegExp('^'+name)});
+const search=()=>page.getByRole('textbox',{name:'시청 목록 제목·주소 검색'});
+const status=()=>page.getByLabel('표시 상태',{exact:true});
+const waitRows=async count=>{await page.waitForFunction(n=>document.querySelectorAll('.admin-channel-list .admin-row').length===n,count);};
+const row=id=>page.locator('[data-admin-id="'+id+'"]');
+const scroll=()=>page.locator('dialog').evaluate(el=>el.scrollTop);
+async function open(id){await row(id).scrollIntoViewIfNeeded();const before={top:(await row(id).boundingBox()).y,scroll:await scroll()};await row(id).getByRole('button',{name:/ 수정$/}).click();await page.locator('.editor').waitFor();return before;}
+const save=()=>page.getByRole('button',{name:'저장하기',exact:true}).click();
+const activeRow=()=>page.evaluate(()=>document.activeElement?.closest('[data-admin-id]')?.getAttribute('data-admin-id'));
+try{
+ await page.request.post(base+'/fixture/reset');await page.goto(base,{waitUntil:'domcontentloaded'});await waitRows(74);
+ check((await category('전체').innerText()).includes('74'),'initial source includes all 74 saved records');
+ await category('외부 사이트').click();await waitRows(71);
+ await status().selectOption('hidden');await waitRows(10);
+ check(await rows().filter({has:page.locator('.admin-state.hidden')}).count()===10,'category and explicit-hidden filter combine without dropping saved records');
+ await status().selectOption('excluded');await waitRows(6);
+ await status().selectOption('all');await search().fill('BACKUP.EXAMPLE.ORG/35');await waitRows(1);
+ check(await row('external-35').count()===1,'search finds alternate URLs without case sensitivity');
+ await status().selectOption('hidden');await waitRows(1);
+ await search().fill('nothing-matches');await page.getByRole('heading',{name:'조건에 맞는 항목이 없어요'}).waitFor();
+ await page.getByRole('button',{name:'검색 조건 초기화'}).click();await waitRows(74);
+ check(await search().inputValue()===''&&await status().inputValue()==='all','empty-state reset restores all filters');
+ await category('라디오').click();await waitRows(1);
+ check(await page.request.get(base+'/fixture/writes').then(r=>r.json()).then(r=>r.length)===0,'browsing categories, searching and filtering perform no writes');
+ await category('외부 사이트').click();await search().fill('외부 사이트');await waitRows(70);
+ await page.screenshot({path:shots+'/desktop.png'});
+ const before=await open('external-35');
+ check(await scroll()===0&&await page.getByLabel('제목',{exact:true}).evaluate(el=>el===document.activeElement),'editor opens at the top with title focused');
+ await page.getByLabel('제목',{exact:true}).fill('외부 사이트 35 수정');await save();await waitRows(70);
+ check(await category('외부 사이트').getAttribute('aria-pressed')==='true'&&await search().inputValue()==='외부 사이트','save retains category and search');
+ check(await activeRow()==='external-35'&&Math.abs((await row('external-35').boundingBox()).y-before.top)<3,'save restores edited row scroll offset and keyboard focus');
+ check(await row('external-35').innerText().then(t=>t.includes('35 수정')),'saved title appears in restored list');
+ const cancelBefore=await open('external-40');await page.getByLabel('제목',{exact:true}).fill('취소할 제목');await page.getByRole('button',{name:'목록으로',exact:true}).click();await waitRows(70);
+ check(await activeRow()==='external-40'&&Math.abs((await row('external-40').boundingBox()).y-cancelBefore.top)<3,'cancel restores the same row and position');
+ await open('external-36');await page.getByLabel('제목',{exact:true}).fill('외부 사이트 36 수정 중');await page.request.post(base+'/fixture/fail-next');await save();
+ await page.getByRole('alert').filter({hasText:'테스트 저장 실패'}).waitFor();
+ check(await page.getByLabel('제목',{exact:true}).inputValue()==='외부 사이트 36 수정 중'&&await page.locator('.editor').isVisible(),'save failure preserves editor and entered values');
+ await page.getByRole('button',{name:'목록으로',exact:true}).click();await waitRows(70);
+ await open('external-36');await page.getByLabel(/^재생 방식/).selectOption('hls');await page.getByLabel(/^등록 메뉴/).selectOption('live');await page.getByRole('checkbox',{name:/이 영상의 내부 재생이 허용됨/}).check();await save();await waitRows(69);
+ await page.locator('.admin-list-notice').filter({hasText:'TV 분류'}).waitFor();
+ check(await activeRow()==='external-37'&&await search().inputValue()==='외부 사이트','moving outside the active category keeps filters and focuses the next row with an explanation');
+ await row('external-37').getByRole('button',{name:/ 삭제$/}).click();await row('external-37').getByRole('button',{name:'삭제',exact:true}).click();await waitRows(68);
+ check(await activeRow()==='external-38'&&await page.request.get(base+'/api/channels').then(r=>r.json()).then(r=>!r.channels.some(c=>c.id==='external-37')),'confirmed deletion restores focus to the next surviving row');
+ await page.setViewportSize({width:390,height:844});await page.goto(base,{waitUntil:'domcontentloaded'});await waitRows(73);
+ check(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'390px mobile layout has no horizontal overflow');
+ await page.screenshot({path:shots+'/mobile.png'});
+ await page.setViewportSize({width:1920,height:1080});await page.goto(base+'/?tv=1',{waitUntil:'domcontentloaded'});await waitRows(73);
+ await category('TV').focus();await page.keyboard.press('ArrowRight');check(await category('라디오').evaluate(el=>el===document.activeElement),'TV direction key moves between category buttons');
+ await page.keyboard.press('Enter');await waitRows(1);await page.keyboard.press('ArrowDown');
+ check(await page.locator('dialog').evaluate(el=>el.contains(document.activeElement)),'TV focus remains inside the administrator dialog');
+ await page.screenshot({path:shots+'/tv.png'});
+ check(errors.length===0,'no browser runtime errors');
+ console.log('Screenshots: '+shots);
+}finally{await browser.close();}

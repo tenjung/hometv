@@ -355,3 +355,32 @@ html.tv-mode .rail-layout .gtv-tile.wide{width:250px}
 .settings-item:focus-visible,.settings-item:hover{background:#f1f1f4;color:#15161c;outline:0}
 .settings-item:focus-visible small,.settings-item:hover small{color:#4b4e58}
 @media(max-width:700px){.rail-layout{--rail:64px;--rail-open:210px}.rail{padding:14px 8px}.rail-item{padding:0 12px;gap:14px}.rail-layout .gtv-main{padding:0 14px}.rail-layout .gtv-hero{margin:0 -14px}.top-status{right:10px;top:8px}}
+
+/* Administrator catalog: keep every saved record available for editing. */
+.admin-channel-list[hidden]{display:none}
+.admin-categories{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 18px}
+.admin-categories button{display:flex;align-items:center;gap:9px;padding:10px 13px;min-height:42px;border:1px solid var(--line);border-radius:8px;color:#a8afbd;font-size:.78rem}
+.admin-categories button[aria-pressed=true]{background:#ed956e18;border-color:#ed956e60;color:#f1b18d}
+.admin-categories button span{font-size:.7rem;color:inherit;opacity:.8;font-variant-numeric:tabular-nums}
+.admin-filters{display:flex;align-items:flex-end;gap:16px;margin-bottom:14px}
+.admin-search{position:relative;flex:1;display:flex;align-items:center;gap:8px;margin:0;color:#969ead}
+.admin-search>svg{position:absolute;left:13px;pointer-events:none}
+.admin-search input{width:100%;padding-left:40px;padding-right:43px}
+.admin-search .icon-button{position:absolute;right:4px;min-width:32px;min-height:36px}
+.admin-status-filter{display:flex;flex-direction:column;gap:7px;min-width:150px;font-size:.72rem;color:#a8afbd}
+.admin-status-filter select{width:100%;font-size:.8rem}
+.admin-result-count{font-size:.73rem;color:#9ba4b3;line-height:1.6;margin:0 0 14px}
+.admin-list-notice{font-size:.78rem;line-height:1.7;color:#efba9c;margin-bottom:15px}
+.admin-row .admin-state{display:inline-block;align-self:flex-start;font-size:.64rem;padding:3px 7px;border-radius:5px;background:#a9c9b012;color:#b8d1bc}
+.admin-row .admin-state.hidden{background:#ffffff08;color:#b4bac6}
+.admin-row .admin-state.excluded{background:#ed956e12;color:#dbb29b}
+.admin-channel-list .admin-row-copy{overflow-wrap:anywhere}
+@media(max-width:600px){
+ .admin-filters{flex-direction:column;align-items:stretch;gap:12px}
+ .admin-search{flex:auto}
+ .admin-categories{gap:6px}
+ .admin-categories button{padding:9px 10px;font-size:.72rem}
+ .admin-status-filter{min-width:0}
+ .admin-channel-list .admin-row-copy{min-width:90px}
+ .admin-channel-list .delete-confirm{flex-wrap:wrap}
+}
