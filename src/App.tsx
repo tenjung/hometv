@@ -10,6 +10,7 @@ import {viewingCatalog,menuGroup,mainMenus} from '../shared/catalog.mjs';
 import {isTvDevice} from './performance';
 import {ExternalActions} from './ExternalActions';
 import {savedDramaUrl} from '../shared/drama-links.mjs';
+import {useNativeBookmarks} from './bookmarks';
 
 type Layer={type:'watch'|'external-actions';id:string}|{type:'help'}|{type:'manage'}|{type:'admin'}|{type:'settings'}|null;
 // 왼쪽 메뉴(유튜브 TV식). 평소엔 아이콘만, 메뉴에 초점이 가면 이름과 함께 펼쳐진다.
@@ -112,7 +113,9 @@ export default function App(){
  const [liveGroup,setLiveGroup]=useState('all');
  const [session,setSession]=useState<Session|null>(null),[initialError,setInitialError]=useState(''),[channels,setChannels]=useState<Channel[]>([]),[loading,setLoading]=useState(false),[catalogError,setCatalogError]=useState('');
  const [view,setView]=useState<View>(()=>navs.some(n=>n.id===history.state?.view)?history.state.view:'home'),[query,setQuery]=useState(''),[layer,setLayer]=useState<Layer>(null),[toast,setToast]=useState('');
- const [favorites,setFavorites]=useStored<string[]>('hometv-favorites',[]),[recent,setRecent]=useStored<string[]>('hometv-recent',[]),[tv,setTv]=useStored<boolean>('hometv-tv',/Android.*(TV|BRAVIA|AFT|SHIELD)|GoogleTV/i.test(navigator.userAgent));
+ const [channelFavorites,setFavorites]=useStored<string[]>('hometv-favorites',[]),[recent,setRecent]=useStored<string[]>('hometv-recent',[]),[tv,setTv]=useStored<boolean>('hometv-tv',/Android.*(TV|BRAVIA|AFT|SHIELD)|GoogleTV/i.test(navigator.userAgent));
+ const nativeBookmarks=useNativeBookmarks();
+ const favorites=useMemo(()=>[...channelFavorites,...nativeBookmarks.channels.map(c=>c.id)],[channelFavorites,nativeBookmarks.channels]);
  const lite=isTvDevice()||tv;
  const [directoryUrls]=useStored<Record<string,string>>('hometv-drama-urls',{});
  const [iptvSources,setIptvSources]=useState<IptvSource[]>([]);
@@ -150,13 +153,13 @@ export default function App(){
  useEffect(()=>{const pop=()=>{if(browseEntry.current&&!history.state?.browse){browseEntry.current=false;setLayer(null);setTimeout(focusRail,0);return;}if(location.hash==='#watch'||location.hash==='#watch-panel')return;setLayer(null);};window.addEventListener('popstate',pop);const back=(e:KeyboardEvent)=>{if(['BrowserBack','GoBack'].includes(e.key)&&layer){e.preventDefault();if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{});else history.back();}};window.addEventListener('keydown',back);return()=>{window.removeEventListener('popstate',pop);window.removeEventListener('keydown',back);};},[layer]);
  const open=useCallback((next:NonNullable<Layer>)=>{history.pushState({...history.state,hometv:true,browse:false,returnToCatalog:false,channelId:'id' in next?next.id:undefined},'',`#${next.type}`);setLayer(next);},[]);
  function close(){if(history.state?.hometv)history.back();else setLayer(null);}
- function favorite(id:string){setFavorites(list=>list.includes(id)?list.filter(x=>x!==id):[...list,id]);}
+ function favorite(id:string){const bookmark=nativeBookmarks.channels.find(c=>c.id===id);if(bookmark){nativeBookmarks.remove(bookmark.url);close();return;}setFavorites(list=>list.includes(id)?list.filter(x=>x!==id):[...list,id]);}
  function markRecent(id:string){setRecent(list=>[id,...list.filter(x=>x!==id)].slice(0,24));}
  const allIptv=useMemo(()=>iptvChannels(iptvSources),[iptvSources]);
- const everything=useMemo(()=>viewingCatalog([...channels,...allIptv]),[channels,allIptv]);
- const visible=useMemo(()=>everything.filter(c=>!c.iptv),[everything]);
+ const everything=useMemo(()=>[...viewingCatalog([...channels,...allIptv]),...nativeBookmarks.channels],[channels,allIptv,nativeBookmarks.channels]);
+ const visible=useMemo(()=>everything.filter(c=>!c.iptv&&!c.nativeBookmark),[everything]);
  const allowedIptvIds=useMemo(()=>new Set(everything.filter(c=>c.iptv).map(c=>c.id)),[everything]);
- const filtered=useMemo(()=>everything.filter(c=>(view==='home'||view==='tv'&&menuGroup(c)==='tv'&&!c.iptv||view==='radio'&&menuGroup(c)==='radio'||view==='external'&&menuGroup(c)==='external'||view==='favorites'&&favorites.includes(c.id)||view==='recent'&&recent.includes(c.id))&&`${c.title} ${c.subtitle}`.toLowerCase().includes(query.toLowerCase())&&(view!=='radio'||liveGroup==='all'||getOfficialChannel(c)?.broadcaster===liveGroup.toUpperCase())).sort((a,b)=>view==='recent'?recent.indexOf(a.id)-recent.indexOf(b.id):a.order-b.order),[everything,view,favorites,recent,query,liveGroup]);
+ const filtered=useMemo(()=>everything.filter(c=>(!c.nativeBookmark||view==='home'||view==='favorites'||view==='recent')&&(view==='home'||view==='tv'&&menuGroup(c)==='tv'&&!c.iptv||view==='radio'&&menuGroup(c)==='radio'||view==='external'&&menuGroup(c)==='external'||view==='favorites'&&favorites.includes(c.id)||view==='recent'&&recent.includes(c.id))&&`${c.title} ${c.subtitle}`.toLowerCase().includes(query.toLowerCase())&&(view!=='radio'||liveGroup==='all'||getOfficialChannel(c)?.broadcaster===liveGroup.toUpperCase())).sort((a,b)=>view==='recent'?recent.indexOf(a.id)-recent.indexOf(b.id):a.order-b.order),[everything,view,favorites,recent,query,liveGroup]);
  const [featured,setFeatured]=useState('');
  function navigate(next:View){if(next===view)return;setView(next);setQuery('');setLiveGroup('all');window.scrollTo({top:0});}
  // 메뉴에서 확인·▶: 오른쪽 내용의 첫 항목으로 초점을 옮긴다.
@@ -174,7 +177,7 @@ export default function App(){
  const homeDefault=favoriteRow[0]||visible.find(c=>c.id==='solo')||visible[0];
  const featuredChannel=visible.find(c=>c.id===featured)||homeDefault;
  const isHome=view==='home';
- function launchExternal(c:Channel,url=savedDramaUrl(c.url,directoryUrls?.[c.id])){history.replaceState({...history.state,channelId:c.id},'');markRecent(c.id);external(url);}
+ function launchExternal(c:Channel,url=savedDramaUrl(c.url,directoryUrls?.[c.id])){history.replaceState({...history.state,channelId:c.id},'');markRecent(c.id);external(url,{allowHttp:c.nativeBookmark===true});}
  function watch(id:string){const c=everything.find(x=>x.id===id);if(!c)return;if(c.kind==='external'){launchExternal(c);return;}if(c&&isSbsLogin(c)){markRecent(id);external(c.originalUrl||c.url);return;}open({type:'watch',id});}
  const watchRef=useRef(watch);watchRef.current=watch;
  const openTile=useCallback((id:string)=>watchRef.current(id),[]);

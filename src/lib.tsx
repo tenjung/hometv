@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {getOfficialChannel} from '../shared/playback.mjs';
 import {createPortal} from 'react-dom';
 import {revealFocus} from './performance';
+import {validBookmarkUrl} from '../shared/native-bookmarks.mjs';
 
 export async function api<T=Record<string,unknown>>(path:string,options:RequestInit={}):Promise<T>{
   const response=await fetch('/api'+path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...options.headers}});
@@ -62,8 +63,8 @@ export function useRemoteNavigation(){
   }document.addEventListener('keydown',handle);return()=>{document.removeEventListener('keydown',handle);observer.disconnect();};},[]);
 }
 export function validHttps(value:string){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password;}catch{return false;}}
-export const external=(url:string)=>{
- if(!validHttps(url))return;
+export const external=(url:string,{allowHttp=false}:{allowHttp?:boolean}={})=>{
+ if(!(allowHttp?validBookmarkUrl(url):validHttps(url)))return;
  // Keep the catalog entry when the WebView recreates the page on Back.
  history.replaceState({...history.state,hometv:true,browse:true,returnToCatalog:true,scrollY:window.scrollY},'','#browse');
  window.location.assign(url);

@@ -47,6 +47,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.webkit.WebViewCompat;
+import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewFeature;
 import androidx.webkit.ProxyConfig;
@@ -67,6 +68,8 @@ public class MainActivity extends Activity {
     private static final String PREFS = "hometv";
     private static final String KEY_HOME = "server_url";
     private static final String KEY_BOOKMARKS = "bookmarks";
+    private JavaScriptReplyProxy bookmarkReply;
+    private boolean bookmarkBridgeInstalled;
     private static final String KEY_DESKTOP = "desktop_mode";
     private static final String KEY_AUTOFS = "auto_fullscreen";
     private static final String KEY_ADBLOCK = "adblock";
@@ -408,6 +411,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                bookmarkReply = null;
                 pageGeneration++;
                 cancelRemoteInput();
                 exitFullscreen();
@@ -416,6 +420,7 @@ public class MainActivity extends Activity {
                 pageIsHome = isHome(url);
                 pageHost = Uri.parse(String.valueOf(url)).getHost();
                 mediaFrames.clear();
+                playbackFrames.clear();
                 playingTicks = 0;
                 fsDoneUrl = "";
                 if (chromeAutoHidden) showChrome();
@@ -428,6 +433,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (!address.hasFocus()) address.setText(url);
+                if (!barsInAllFrames && !barsScript.isEmpty()) web.evaluateJavascript(barsScript, null);
                 if (tv && !liteInAllFrames && !liteScript.isEmpty()) web.evaluateJavascript(liteScript, null);
                 if (!adsInAllFrames && !adScript.isEmpty() && adBlocking() && !isHome(url)) web.evaluateJavascript(adScript, null);
                 if (tv && !isHome(url)) web.evaluateJavascript(viewportScript, null);
@@ -481,6 +487,7 @@ public class MainActivity extends Activity {
         }
         // 페이지 스크립트가 앱에 알려 주는 통로. 위험한 기능은 넣지 않는다(입력 상태·가장자리·커서 전환만).
         web.addJavascriptInterface(new NavBridge(), "HomeTVNative");
+        configureBookmarkBridge();
 
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -672,6 +679,7 @@ public class MainActivity extends Activity {
                     }
                     prefs.edit().putString(KEY_HOME, url).apply();
                     configureViewport();
+                    configureBookmarkBridge();
                     goHome();
                 });
         if (firstRun) b.setCancelable(false).setNegativeButton("종료", (d, w) -> finish());
@@ -735,6 +743,50 @@ public class MainActivity extends Activity {
 
     // ---------- 즐겨찾기 ----------
 
+    // Only the configured home's top-level document may read or remove bookmarks.
+    // The general NavBridge is visible to external frames, so do not expose data there.
+    private void configureBookmarkBridge() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
+        bookmarkReply = null;
+        if (bookmarkBridgeInstalled) WebViewCompat.removeWebMessageListener(web, "HomeTVBookmarks");
+        Uri h = Uri.parse(home());
+        String origin = h.getScheme() + "://" + h.getEncodedAuthority();
+        WebViewCompat.addWebMessageListener(web, "HomeTVBookmarks", java.util.Collections.singleton(origin),
+                (view, message, sourceOrigin, isMainFrame, reply) -> {
+                    if (!isMainFrame || !bookmarkOriginAllowed(sourceOrigin) || !bookmarkOriginAllowed(Uri.parse(String.valueOf(web.getUrl())))) return;
+                    try {
+                        JSONObject request = new JSONObject(message.getData());
+                        String type = request.optString("type");
+                        if (!type.equals("list") && !type.equals("remove")) return;
+                        bookmarkReply = reply;
+                        if (type.equals("remove")) {
+                            String url = request.optString("url");
+                            List<String[]> list = bookmarks();
+                            list.removeIf(b -> b[1].equals(url));
+                            saveBookmarks(list);
+                        } else publishBookmarks();
+                    } catch (org.json.JSONException | IllegalArgumentException ignored) {
+                        // A malformed page message must not change stored bookmarks.
+                    }
+                });
+        bookmarkBridgeInstalled = true;
+    }
+
+    private boolean bookmarkOriginAllowed(Uri u) {
+        Uri h = Uri.parse(home());
+        int hp = h.getPort() < 0 ? ("https".equals(h.getScheme()) ? 443 : 80) : h.getPort();
+        int up = u.getPort() < 0 ? ("https".equals(u.getScheme()) ? 443 : 80) : u.getPort();
+        return h.getScheme() != null && h.getScheme().equalsIgnoreCase(u.getScheme())
+                && h.getHost() != null && h.getHost().equalsIgnoreCase(u.getHost()) && hp == up;
+    }
+
+    private void publishBookmarks() {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            if (bookmarkReply != null && bookmarkOriginAllowed(Uri.parse(String.valueOf(web.getUrl()))))
+                bookmarkReply.postMessage(prefs.getString(KEY_BOOKMARKS, "[]"));
+        }
+    }
+
     private List<String[]> bookmarks() {
         List<String[]> list = new ArrayList<>();
         try {
@@ -755,6 +807,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         prefs.edit().putString(KEY_BOOKMARKS, a.toString()).apply();
+        publishBookmarks();
     }
 
     private void addBookmark() {
@@ -1009,6 +1062,16 @@ public class MainActivity extends Activity {
                 else mediaFrames.remove(frame);
             });
         }
+
+        /** Volume-key routing also counts muted video; auto-fullscreen still uses audible media. */
+        @android.webkit.JavascriptInterface
+        public void playback(String frame, boolean on) {
+            if (frame == null || frame.length() > 64) return;
+            runOnUiThread(() -> {
+                if (on) playbackFrames.add(frame);
+                else playbackFrames.remove(frame);
+            });
+        }
     }
 
     private void placeCursor() {
@@ -1138,6 +1201,7 @@ public class MainActivity extends Activity {
     }
 
     private void cancelRemoteInput() {
+        volumeScrollGeneration = -1;
         clearCursorTap();
         stopCursorMotion();
         ui.removeCallbacks(confirmLongPress);
@@ -1254,6 +1318,7 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
+        if (handleVolumeScroll(e)) return true;
         int direction = cursorDirection(k);
         // Release is authoritative even if the WebView lost focus after key-down.
         if (direction != 0 && e.getAction() == KeyEvent.ACTION_UP) {
@@ -1373,6 +1438,59 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    private int volumeScrollKeys;
+    private int volumeScrollGeneration = -1;
+    private final java.util.Set<String> playbackFrames = new java.util.HashSet<>();
+
+    private boolean volumeScrollScope() {
+        return tv && cursorOn && hasWindowFocus() && !pageEditing && !address.hasFocus()
+                && !isHome(String.valueOf(web.getUrl()))
+                && (externalCustom || customView == null && web.hasFocus());
+    }
+
+    private boolean videoPlayingForVolume() {
+        if (!playbackFrames.isEmpty()) return true;
+        if (!barsInAllFrames) {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            return am != null && am.isMusicActive();
+        }
+        return false;
+    }
+
+    private boolean handleVolumeScroll(KeyEvent e) {
+        int code = e.getKeyCode();
+        if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) return false;
+        int bit = code == KeyEvent.KEYCODE_VOLUME_UP ? 1 : 2;
+        if (e.getAction() == KeyEvent.ACTION_UP) {
+            boolean handled = (volumeScrollKeys & bit) != 0;
+            volumeScrollKeys &= ~bit;
+            return handled;
+        }
+        if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+        if (e.getRepeatCount() == 0) {
+            volumeScrollKeys &= ~bit;
+            if (volumeScrollScope() && !videoPlayingForVolume()) {
+                volumeScrollKeys |= bit;
+                volumeScrollGeneration = pageGeneration;
+            }
+        }
+        if ((volumeScrollKeys & bit) == 0) return false;
+        // Keep down/repeat/up paired. Starting playback during a held scroll stops movement
+        // without suddenly changing volume; the next press uses the new playback state.
+        if (!e.isCanceled() && volumeScrollGeneration == pageGeneration && volumeScrollScope() && !videoPlayingForVolume()) {
+            lastKeyAt = SystemClock.uptimeMillis();
+            int generation = pageGeneration;
+            float fx = Math.max(0, Math.min(1, cx / Math.max(1, web.getWidth())));
+            float fy = Math.max(0, Math.min(1, cy / Math.max(1, web.getHeight())));
+            int direction = code == KeyEvent.KEYCODE_VOLUME_UP ? -1 : 1;
+            web.evaluateJavascript("window.__homeTvScrollAt?window.__homeTvScrollAt(" + fx + "," + fy + "," + direction + "," + barsInAllFrames + "):false", result -> {
+                if ("false".equals(result) && generation == pageGeneration && volumeScrollScope() && !videoPlayingForVolume())
+                    wheel(-direction, 0);
+            });
+        }
+        return true;
     }
 
     @Override

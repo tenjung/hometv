@@ -1,5 +1,5 @@
 /* 집TV 브라우저 프레임 도우미. 모든 프레임(다른 사이트 플레이어 iframe 포함)에 페이지 시작 때 들어간다.
- * 1) 소리 나는 영상 재생 여부를 앱에 알린다(HomeTVNative.media). 다른 앱 소리·음소거 광고에는 반응하지 않는다.
+ * 1) 소리 나는 영상(media)과 음소거를 포함한 재생 상태(playback)를 각각 앱에 알린다.
  * 2) 재생 중인 프레임을 부모 문서에 알려, 자동 전체화면이 그 iframe 을 고르게 한다(window.__homeTvPlayingFrame).
  * 3) 전체화면 중 입력이 없으면 사이트 플레이어의 조작 막대를 잠깐 투명하게 한다(__homeTvBars, 안쪽 프레임에도 전달). */
 (function () {
@@ -45,13 +45,20 @@
   // ---- 재생 감지 ----
   var playing = [];
   var reported = false;
-  function audible(v) { return v.tagName === 'VIDEO' && v.isConnected && !v.paused && !v.ended && !v.muted && v.volume > 0; }
+  var playbackReported = false;
+  function active(v) { return v.tagName === 'VIDEO' && v.isConnected && !v.paused && !v.ended; }
+  function audible(v) { return active(v) && !v.muted && v.volume > 0; }
   function onMedia(e) {
-    var v = e.target;
-    if (!v || v.tagName !== 'VIDEO') return;
-    playing = playing.filter(function (x) { return x !== v && audible(x); });
-    if (audible(v)) playing.push(v);
-    var now = playing.length > 0;
+    var v = e && e.target;
+    if (v && v.tagName !== 'VIDEO') return;
+    playing = playing.filter(function (x) { return x !== v && active(x); });
+    if (v && active(v)) playing.push(v);
+    var playbackNow = playing.length > 0;
+    if (playbackNow !== playbackReported) {
+      playbackReported = playbackNow;
+      if (native && native.playback) { try { native.playback(frameId, playbackNow); } catch (err) {} }
+    }
+    var now = playing.some(audible);
     if (now === reported) return;
     reported = now;
     if (native && native.media) { try { native.media(frameId, now); } catch (err) {} }
@@ -62,12 +69,52 @@
   });
   window.addEventListener('pagehide', function () {
     if (reported && native && native.media) { try { native.media(frameId, false); } catch (err) {} }
+    if (playbackReported && native && native.playback) { try { native.playback(frameId, false); } catch (err) {} }
     reported = false;
+    playbackReported = false;
   });
+  // No timer: removed videos stop counting, and history restores re-report active videos.
+  new MutationObserver(function () {
+    if (playing.some(function (v) { return !v.isConnected; })) onMedia(null);
+  }).observe(document, {childList:true, subtree:true});
+  function scanPlayback() {
+    playing = Array.prototype.filter.call(document.querySelectorAll('video'), active);
+    onMedia(null);
+  }
+  window.addEventListener('pageshow', scanPlayback);
+  scanPlayback();
+
+  // Scroll the element beneath the drawn cursor. Mouse-wheel events on some TV
+  // WebViews only move the root page, even when an inner pane is under the cursor.
+  function scrollAt(fx, fy, direction, frames) {
+    var x = Math.max(0, Math.min(innerWidth - 1, fx * innerWidth));
+    var y = Math.max(0, Math.min(innerHeight - 1, fy * innerHeight));
+    var el = document.elementFromPoint(x, y);
+    if (frames && el && /^(IFRAME|FRAME)$/.test(el.tagName) && el.contentWindow) {
+      var r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        el.contentWindow.postMessage({homeTvScroll:{x:(x-r.left)/r.width,y:(y-r.top)/r.height,direction:direction}}, '*');
+        return true;
+      }
+    }
+    var distance = direction * Math.max(48, innerHeight / 7);
+    for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      if (el.scrollHeight <= el.clientHeight || !/^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)) continue;
+      var before = el.scrollTop;
+      el.scrollTop += distance;
+      if (el.scrollTop !== before) return true;
+    }
+    window.scrollBy(0, distance);
+    return true;
+  }
+  window.__homeTvScrollAt = scrollAt;
 
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d) return;
+    var s = d.homeTvScroll;
+    if (s && window.parent !== window && e.source === window.parent && Number.isFinite(s.x) && Number.isFinite(s.y)
+        && (s.direction === 1 || s.direction === -1)) { scrollAt(s.x, s.y, s.direction, true); return; }
     if (typeof d.homeTvIdle === 'boolean') { setBars(d.homeTvIdle); return; }
     if (d.homeTvPlaying === true) {
       // 어느 iframe 에서 왔는지 찾아 기억하고, 한 단계씩 위로 전달한다.

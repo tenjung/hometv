@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 
 /** Runs against local silent-video fixtures; no production catalog or device preferences are changed. */
 public class FullscreenInstrumentation extends Instrumentation {
-    private boolean productionActions, navigationChecks, menuBenchmark, assertMenu, cursorBenchmark, cursorChecks, doubleConfirmChecks;
+    private boolean productionBookmarks, updateChecks, volumeChecks, bookmarkChecks, productionActions, navigationChecks, menuBenchmark, assertMenu, cursorBenchmark, cursorChecks, doubleConfirmChecks;
     MainActivity activity;
     android.content.SharedPreferences preferences;
     String previousHome;
@@ -286,11 +286,15 @@ public class FullscreenInstrumentation extends Instrumentation {
         check(!flag("pseudoFs")&&js("!__homeTvFs.active()&&clicks===0").equals("true"),"canceled async expansion rolls back only its own player");
         out.putString("stream",results.toString());finish(-1,out);
     }
-    @Override public void onCreate(Bundle args){super.onCreate(args);productionActions=args!=null&&"true".equals(args.getString("productionActions"));navigationChecks=args!=null&&"true".equals(args.getString("navigationChecks"));menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));cursorBenchmark=args!=null&&"true".equals(args.getString("cursorBenchmark"));cursorChecks=args!=null&&"true".equals(args.getString("cursorChecks"));doubleConfirmChecks=args!=null&&"true".equals(args.getString("doubleConfirmChecks"));start();}
+    @Override public void onCreate(Bundle args){super.onCreate(args);productionBookmarks=args!=null&&"true".equals(args.getString("productionBookmarks"));updateChecks=args!=null&&"true".equals(args.getString("updateChecks"));volumeChecks=args!=null&&"true".equals(args.getString("volumeChecks"));bookmarkChecks=args!=null&&"true".equals(args.getString("bookmarkChecks"));productionActions=args!=null&&"true".equals(args.getString("productionActions"));navigationChecks=args!=null&&"true".equals(args.getString("navigationChecks"));menuBenchmark=args!=null&&"true".equals(args.getString("menuBenchmark"));assertMenu=args!=null&&"true".equals(args.getString("assertMenu"));cursorBenchmark=args!=null&&"true".equals(args.getString("cursorBenchmark"));cursorChecks=args!=null&&"true".equals(args.getString("cursorChecks"));doubleConfirmChecks=args!=null&&"true".equals(args.getString("doubleConfirmChecks"));start();}
     @Override public void onStart(){Bundle out=new Bundle();try{
         Intent intent=new Intent(getTargetContext(),MainActivity.class);intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity=(MainActivity)startActivitySync(intent);web=(WebView)get("web");
         main(()->((android.os.Handler)get("ui")).removeCallbacks((Runnable)get("mediaWatch")));
+        if(productionBookmarks){NativeBookmarkChecks.production(this,out);return;}
+        if(updateChecks){UpdateChecks.run(this,out);return;}
+        if(volumeChecks){VolumeScrollChecks.run(this,out);return;}
+        if(bookmarkChecks){NativeBookmarkChecks.run(this,out);return;}
         if(productionActions){runProductionActions(out);return;}
         if(navigationChecks){runNavigationChecks(out);return;}
         if(menuBenchmark){runMenuBenchmark(out);return;}
